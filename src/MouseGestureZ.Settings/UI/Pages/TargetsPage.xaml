@@ -1,0 +1,113 @@
+<UserControl x:Class="MouseGestureZ.UI.Pages.TargetsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="应用分组与忽略列表" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="按进程名、窗口类名或标题正则对软件分组，或加入全局忽略列表以放行原生右键" Style="{StaticResource PageSubtitle}"/>
+        </StackPanel>
+
+        <!-- Filtering Toggles + Crosshair Picker -->
+        <Border Grid.Row="1" Style="{StaticResource FluentCard}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Click="OnPickWindow" VerticalAlignment="Center" Padding="14,9">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE81D;" FontSize="14" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <TextBlock Text="十字准星拾取窗口" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <StackPanel Margin="0,0,16,0">
+                    <DockPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="AutoFullscreenCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}"
+                                  Checked="OnOptionChanged" Unchecked="OnOptionChanged"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="全屏游戏自动免打扰" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="检测到独占/无边框全屏游戏时自动放行所有右键操作" Style="{StaticResource CaptionText}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel>
+                        <CheckBox x:Name="ExplorerIconCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}"
+                                  Checked="OnOptionChanged" Unchecked="OnOptionChanged"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="资源管理器 / 桌面图标防误触" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="右键点击文件或图标时直接放行，不劫持右键菜单与文件拖拽" Style="{StaticResource CaptionText}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Split View -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource FluentCard}" Margin="0" Padding="10">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="分组列表" Style="{StaticResource SectionTitle}" Margin="6,2,0,8"/>
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="+ 新建" Click="OnAddGroup" Margin="0,0,6,0" Padding="10,5"/>
+                        <Button Content="删除" Style="{StaticResource DangerButton}" Click="OnDeleteGroup" Padding="10,5"/>
+                    </StackPanel>
+                    <ListBox x:Name="GroupsList"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             SelectionChanged="OnGroupSelected"/>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource FluentCard}" Margin="0" Padding="14">
+                <DockPanel>
+                    <TextBlock x:Name="SelectedGroupHeader" DockPanel.Dock="Top" Text="匹配规则" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+
+                    <!-- Add Rule Row -->
+                    <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="RuleKindCombo" Grid.Column="0"/>
+                        <TextBox x:Name="RuleValueBox" Grid.Column="2" ToolTip="输入进程名(如 chrome.exe)、窗口类名或标题正则"/>
+                        <Button Grid.Column="4" Content="+ 添加规则" Style="{StaticResource AccentButton}" Click="OnAddRule"/>
+                    </Grid>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="RulesList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource ControlBgBrush}"
+                                            BorderBrush="{DynamicResource CardBorderBrush}"
+                                            BorderThickness="1" CornerRadius="6" Padding="11,7" Margin="0,0,0,6">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource DangerButton}" BorderThickness="0" Padding="8,4"
+                                                    Tag="{Binding}" Click="OnDeleteRuleRow" ToolTip="移除此规则">
+                                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE74D;" FontSize="12"/>
+                                            </Button>
+                                            <Border DockPanel.Dock="Left" Style="{StaticResource GroupTag}" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding KindDisplay}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Value}" FontFamily="{DynamicResource MonoFont}" FontSize="13"
+                                                       Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

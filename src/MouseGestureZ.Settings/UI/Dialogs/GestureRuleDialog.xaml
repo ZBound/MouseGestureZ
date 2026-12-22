@@ -1,0 +1,116 @@
+<Window x:Class="MouseGestureZ.UI.Dialogs.GestureRuleDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="编辑鼠标手势规则"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="580" Height="600"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        FontFamily="{DynamicResource UiFont}"
+        Background="{DynamicResource AppBgBrush}">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Basic Fields -->
+        <Border Grid.Row="0" Style="{StaticResource FluentCard}">
+            <StackPanel>
+                <TextBlock Text="规则名称（会显示在手势提示 HUD 上）" Style="{StaticResource CaptionText}" Margin="0,0,0,4"/>
+                <TextBox x:Name="NameBox" Margin="0,0,0,10"/>
+
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="触发方式" Style="{StaticResource CaptionText}" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="TriggerKindCombo" SelectionChanged="OnTriggerKindChanged"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="生效目标分组" Style="{StaticResource CaptionText}" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="TargetGroupCombo"/>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="手势轨迹代码（4向: L/R/U/D，8向: 1~9）" Style="{StaticResource CaptionText}" Margin="0,0,0,4"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="PatternBox" Grid.Column="0" TextChanged="OnPatternTextChanged"/>
+                    <Border Grid.Column="1" Style="{StaticResource GestureBadge}" Margin="10,0,0,0" MinWidth="90">
+                        <TextBlock x:Name="ArrowPreview" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Stable Fixed-Position Smooth Bezier Gesture Recorder Pad (NEVER inside a ScrollViewer!) -->
+        <Border x:Name="RecorderCard" Grid.Row="1" Style="{StaticResource FluentCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="←" Tag="L" Click="OnQuickDir" Padding="9,3" Margin="0,0,4,0"/>
+                        <Button Content="→" Tag="R" Click="OnQuickDir" Padding="9,3" Margin="0,0,4,0"/>
+                        <Button Content="↑" Tag="U" Click="OnQuickDir" Padding="9,3" Margin="0,0,4,0"/>
+                        <Button Content="↓" Tag="D" Click="OnQuickDir" Padding="9,3" Margin="0,0,8,0"/>
+                        <Button Content="退格" Click="OnBackspaceDir" Padding="8,3" Margin="0,0,4,0"/>
+                        <Button Content="清空" Click="OnClearDir" Padding="8,3"/>
+                    </StackPanel>
+                    <TextBlock Text="手势录制画板" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                </DockPanel>
+
+                <Border Background="{DynamicResource ControlBgBrush}"
+                        BorderBrush="{DynamicResource AccentBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Height="160"
+                        ClipToBounds="True">
+                    <Grid>
+                        <TextBlock x:Name="PadHint" Text="在此区域按住右键平滑划出手势，或使用右上角方向按钮点击组合"
+                                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,8"
+                                   FontSize="11.5" Foreground="{DynamicResource TertiaryTextBrush}" IsHitTestVisible="False"/>
+                        <Canvas x:Name="RecorderCanvas"
+                                Background="Transparent"
+                                MouseRightButtonDown="OnPadRightDown"
+                                MouseMove="OnPadMouseMove"
+                                MouseRightButtonUp="OnPadRightUp">
+                            <Path x:Name="PadStrokePath"
+                                  Stroke="{DynamicResource AccentBrush}"
+                                  StrokeThickness="3.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  IsHitTestVisible="False"/>
+                        </Canvas>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Action Chain -->
+        <Border Grid.Row="2" Style="{StaticResource FluentCard}" Margin="0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="编辑动作链..." Click="OnEditActions" VerticalAlignment="Center"/>
+                <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="执行动作" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="ActionSummaryText" Style="{StaticResource CaptionText}"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Dialog Footer -->
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="取消" Click="OnCancel" Margin="0,0,8,0" MinWidth="84"/>
+            <Button Content="保存规则" Style="{StaticResource AccentButton}" Click="OnSave" MinWidth="96"/>
+        </StackPanel>
+    </Grid>
+</Window>

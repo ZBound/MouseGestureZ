@@ -1,0 +1,34 @@
+<UserControl x:Class="MouseGestureZ.UI.Pages.LogsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="运行日志" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="实时记录手势识别、组合键命中、快捷键触发与异常诊断信息" Style="{StaticResource PageSubtitle}"/>
+        </StackPanel>
+
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="复制全部日志" Click="OnCopy" Margin="0,0,8,0"/>
+                <Button Content="清空日志" Style="{StaticResource DangerButton}" Click="OnClear"/>
+            </StackPanel>
+            <TextBlock Text="最多保留最近 500 条运行事件" VerticalAlignment="Center" Style="{StaticResource CaptionText}"/>
+        </DockPanel>
+
+        <Border Grid.Row="2" Style="{StaticResource FluentCard}" Padding="8" Margin="0">
+            <ListBox x:Name="LogList"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     FontFamily="{DynamicResource MonoFont}"
+                     FontSize="12"
+                     Foreground="{DynamicResource PrimaryTextBrush}"
+                     DisplayMemberPath="Formatted"/>
+        </Border>
+    </Grid>
+</UserControl>

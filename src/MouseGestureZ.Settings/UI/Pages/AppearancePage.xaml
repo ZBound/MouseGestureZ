@@ -1,0 +1,199 @@
+<UserControl x:Class="MouseGestureZ.UI.Pages.AppearancePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+            <TextBlock Text="外观与手感调优" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="切换 Fluent / 原版外观预设并实时预览效果；可细调 MouseGestureZ 滑动锚点算法参数" Style="{StaticResource PageSubtitle}"/>
+
+            <!-- Theme & Visual Presets + Live Preview -->
+            <Border Style="{StaticResource FluentCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="FluentPresetBtn" Content="现代化 Fluent 预设" Style="{StaticResource AccentButton}" Click="OnApplyFluentPreset" Margin="0,0,8,0"/>
+                            <Button x:Name="ClassicPresetBtn" Content="原版 MouseGestureZ 经典外观" Click="OnApplyClassicPreset"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="界面深浅色" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="ThemeCombo" Width="130" SelectionChanged="OnThemeChanged"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Live Trail + HUD Preview Stage -->
+                    <Border Background="{DynamicResource ControlBgBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}"
+                            BorderThickness="1" CornerRadius="8" Height="96" Margin="0,0,0,14">
+                        <Grid>
+                            <TextBlock Text="实时效果预览" FontSize="11" Foreground="{DynamicResource TertiaryTextBrush}" Margin="12,8,0,0"/>
+                            <Canvas HorizontalAlignment="Center" VerticalAlignment="Center" Width="320" Height="74">
+                                <Path x:Name="PreviewTrailPath"
+                                      Data="M 30,52 Q 95,52 128,48 T 145,16"
+                                      Stroke="#0078D4" StrokeThickness="3.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                <Border x:Name="PreviewHudBorder" Canvas.Left="165" Canvas.Top="18"
+                                        CornerRadius="10" Padding="12,6" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="PreviewHudArrows" Text="→ ↑" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="PreviewHudSep" Text="  ·  " Opacity="0.6"/>
+                                        <TextBlock x:Name="PreviewHudAction" Text="激活前一个窗口"/>
+                                    </StackPanel>
+                                </Border>
+                            </Canvas>
+                        </Grid>
+                    </Border>
+
+                    <!-- Trail controls -->
+                    <DockPanel Margin="0,0,0,10">
+                        <CheckBox x:Name="ShowTrailCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnVisualChanged" Unchecked="OnVisualChanged"/>
+                        <TextBlock Text="手势轨迹线" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <WrapPanel Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8" VerticalAlignment="Center">
+                            <TextBlock Text="快捷选色:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#0078D4" Tag="#0078D4" Click="OnPickTrailSwatch" ToolTip="Fluent 蓝"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#0000FF" Tag="#0000FF" Click="OnPickTrailSwatch" ToolTip="原版纯蓝"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#60CDFF" Tag="#60CDFF" Click="OnPickTrailSwatch" ToolTip="天青"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#10B981" Tag="#10B981" Click="OnPickTrailSwatch" ToolTip="翠绿"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#F59E0B" Tag="#F59E0B" Click="OnPickTrailSwatch" ToolTip="琥珀"/>
+                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#EF4444" Tag="#EF4444" Click="OnPickTrailSwatch" ToolTip="朱红"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="HEX:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TrailColorBox" Width="84" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="线宽:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TrailWidthBox" Width="50" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="不透明度:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TrailAlphaBox" Width="54" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="起画距离(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TrailStartBox" Width="50" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <!-- HUD controls -->
+                    <DockPanel Margin="0,0,0,10">
+                        <CheckBox x:Name="ShowHudCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnVisualChanged" Unchecked="OnVisualChanged"/>
+                        <TextBlock Text="实时手势提示框 (HUD)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <WrapPanel Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="显示位置:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="HudPosCombo" Width="114" SelectionChanged="OnVisualChanged"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="光标偏移:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudMarginBox" Width="48" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="背景色:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudBgBox" Width="82" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="透明度:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudAlphaBox" Width="50" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="命中字色:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudFgBox" Width="82" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="未命中色:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudUnmatchedBox" Width="82" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="圆角:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudRadiusBox" Width="44" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="字号:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudFontSizeBox" Width="44" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
+                            <TextBlock Text="字体:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="HudFontBox" Width="132" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <DockPanel>
+                        <CheckBox x:Name="ShowOsdCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnVisualChanged" Unchecked="OnVisualChanged"/>
+                        <TextBlock Text="显示操作结果悬浮 OSD（应用静音、窗口置顶、复位提示）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Exact MouseGestureZ Feel Tuning -->
+            <Border Style="{StaticResource FluentCard}" Margin="0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Content="一键恢复原版手感" Click="OnResetClassicFeel"/>
+                        <TextBlock Text="识别算法与原版手感参数" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <WrapPanel Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="判定阈值(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="ThresholdBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="采样间隔(ms):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="IntervalBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="停顿死区(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TimeoutThresholdBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="停顿超时(ms):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TimeoutMsBox" Width="62" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="水平长距:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="LongXBox" Width="58" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="垂直长距:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="LongYBox" Width="58" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="超时行为:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="TimeoutActionCombo" Width="158" SelectionChanged="OnEngineChanged"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                            <TextBlock Text="右键+左键触发时机:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="RockerModeCombo" Width="196" SelectionChanged="OnEngineChanged"/>
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <DockPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="EightDirCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
+                        <TextBlock Text="启用 8 方向识别（支持斜向 ↖↗↙↘，默认 4 方向）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="DpiScaleCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
+                        <TextBlock Text="按显示器 DPI 自动折算阈值（关闭 = 物理像素，与 4K 原版手感完全一致）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="PreventCtxtCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
+                        <TextBlock Text="划错手势时抑制右键菜单（关闭 = 原版 PrvntCtxtMenu=0，未匹配时放行右键）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="ActiveAsTargetCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
+                        <TextBlock Text="始终以当前活动窗口作为目标（关闭 = 原版 ActiveAsTarget=0，以光标下窗口为目标）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <CheckBox x:Name="ActivateOnDownCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
+                        <TextBlock Text="右键按下时立即激活光标下的非活动窗口（自动排除 Chrome_WidgetWin_2）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

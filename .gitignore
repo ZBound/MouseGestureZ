@@ -1,0 +1,25 @@
+# .NET build artifacts
+bin/
+obj/
+publish*/
+dist/
+artifacts/
+
+# IDE & Editor files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+*.swp
+*~
+
+# Runtime & user files
+config.json
+*.log
+*.tmp
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

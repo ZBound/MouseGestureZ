@@ -27,6 +27,9 @@ internal sealed class GdiOsdToast : LayeredOverlayBase
     {
         if (string.IsNullOrWhiteSpace(message)) return;
 
+        // {clipboard} and {title} can expand to anything: a page of text would become a bitmap millions of pixels wide
+        message = ToSingleLine(message);
+
         Win32Api.GetCursorPos(out var pt);
         IntPtr hMon = Win32Api.MonitorFromPoint(pt, Win32Api.MONITOR_DEFAULTTONEAREST);
         var mi = new Win32Api.MONITORINFO { cbSize = Marshal.SizeOf<Win32Api.MONITORINFO>() };
@@ -48,6 +51,10 @@ internal sealed class GdiOsdToast : LayeredOverlayBase
             textSize = gMeasure.MeasureString(message, font);
         }
 
+        int maxTextWidth = Math.Max(200, (int)(mi.rcWork.Width * 0.7));
+        bool truncated = textSize.Width > maxTextWidth;
+        if (truncated) textSize.Width = maxTextWidth;
+
         int w = Math.Max(60, (int)Math.Ceiling(textSize.Width) + padX * 2 + 4);
         int h = Math.Max(32, (int)Math.Ceiling(textSize.Height) + padY * 2 + 4);
 
@@ -64,7 +71,15 @@ internal sealed class GdiOsdToast : LayeredOverlayBase
             using var bd = new Pen(Color.FromArgb(75, 255, 255, 255), Math.Max(1f, scale * 0.75f));
             g.FillPath(bg, path);
             g.DrawPath(bd, path);
-            g.DrawString(message, font, Brushes.White, padX + 1, padY + 1);
+            if (truncated)
+            {
+                using var ellipsis = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
+                g.DrawString(message, font, Brushes.White, new RectangleF(padX + 1, padY + 1, textSize.Width, textSize.Height), ellipsis);
+            }
+            else
+            {
+                g.DrawString(message, font, Brushes.White, padX + 1, padY + 1);
+            }
         }
 
         int x = mi.rcWork.Left + (mi.rcWork.Width - w) / 2;
@@ -74,6 +89,13 @@ internal sealed class GdiOsdToast : LayeredOverlayBase
         _hideTimer.Stop();
         _hideTimer.Interval = Math.Clamp(durationMs, 400, 10000);
         _hideTimer.Start();
+    }
+
+    private static string ToSingleLine(string message)
+    {
+        const int maxChars = 300;
+        string head = message.Length > maxChars ? message[..maxChars] + "…" : message;
+        return head.ReplaceLineEndings(" ").Trim();
     }
 
     public override void Dispose()

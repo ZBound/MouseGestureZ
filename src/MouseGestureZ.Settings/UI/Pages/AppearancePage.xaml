@@ -11,8 +11,15 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button x:Name="FluentPresetBtn" Content="现代化 Fluent 预设" Style="{StaticResource AccentButton}" Click="OnApplyFluentPreset" Margin="0,0,8,0"/>
-                            <Button x:Name="ClassicPresetBtn" Content="原版 MouseGestureZ 经典外观" Click="OnApplyClassicPreset"/>
+                            <TextBlock Text="外观预设" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0"/>
+                            <Border Style="{StaticResource SegmentGroup}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="FluentPresetBtn" Content="Fluent" GroupName="VisualPreset" Style="{StaticResource SegmentButton}" Click="OnApplyFluentPreset"/>
+                                    <RadioButton x:Name="ClassicPresetBtn" Content="原版经典" GroupName="VisualPreset" Style="{StaticResource SegmentButton}" Click="OnApplyClassicPreset"/>
+                                    <!-- Status only: lights up by itself once a value differs from both presets -->
+                                    <RadioButton x:Name="CustomPresetBtn" Content="自定义" GroupName="VisualPreset" Style="{StaticResource SegmentButton}" IsHitTestVisible="False" Focusable="False"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="界面深浅色" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0"/>
@@ -49,33 +56,38 @@
                         <TextBlock Text="手势轨迹线" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
 
-                    <WrapPanel Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8" VerticalAlignment="Center">
-                            <TextBlock Text="快捷选色:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#0078D4" Tag="#0078D4" Click="OnPickTrailSwatch" ToolTip="Fluent 蓝"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#0000FF" Tag="#0000FF" Click="OnPickTrailSwatch" ToolTip="原版纯蓝"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#60CDFF" Tag="#60CDFF" Click="OnPickTrailSwatch" ToolTip="天青"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#10B981" Tag="#10B981" Click="OnPickTrailSwatch" ToolTip="翠绿"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#F59E0B" Tag="#F59E0B" Click="OnPickTrailSwatch" ToolTip="琥珀"/>
-                            <Button Width="22" Height="22" Padding="0" Margin="0,0,5,0" Background="#EF4444" Tag="#EF4444" Click="OnPickTrailSwatch" ToolTip="朱红"/>
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="84"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="60"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="40"/>
+                            <RowDefinition Height="34"/>
+                            <RowDefinition Height="34"/>
+                            <RowDefinition Height="34"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="颜色" Style="{StaticResource FieldLabel}"/>
+                        <StackPanel x:Name="TrailSwatches" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="-4,0,0,0" VerticalAlignment="Center">
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#0078D4" Tag="#0078D4" Click="OnPickTrailSwatch" ToolTip="Fluent 蓝"/>
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#0000FF" Tag="#0000FF" Click="OnPickTrailSwatch" ToolTip="原版纯蓝"/>
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#60CDFF" Tag="#60CDFF" Click="OnPickTrailSwatch" ToolTip="天青"/>
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#10B981" Tag="#10B981" Click="OnPickTrailSwatch" ToolTip="翠绿"/>
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#F59E0B" Tag="#F59E0B" Click="OnPickTrailSwatch" ToolTip="琥珀"/>
+                            <RadioButton GroupName="TrailSwatch" Style="{StaticResource SwatchButton}" Background="#EF4444" Tag="#EF4444" Click="OnPickTrailSwatch" ToolTip="朱红"/>
+                            <TextBox x:Name="TrailColorBox" Width="92" Margin="10,0,0,0" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown" ToolTip="自定义颜色，例如 #0078D4"/>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
-                            <TextBlock Text="HEX:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TrailColorBox" Width="84" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
-                            <TextBlock Text="线宽:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TrailWidthBox" Width="50" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
-                            <TextBlock Text="不透明度:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TrailAlphaBox" Width="54" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,14,8">
-                            <TextBlock Text="起画距离(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TrailStartBox" Width="50" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
-                        </StackPanel>
-                    </WrapPanel>
+                        <TextBlock Grid.Row="1" Text="线宽" Style="{StaticResource FieldLabel}"/>
+                        <Slider x:Name="TrailWidthSlider" Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="20" TickFrequency="0.5" SmallChange="0.5" LargeChange="1" ValueChanged="OnTrailSliderChanged" ToolTip="轨迹线的粗细"/>
+                        <TextBlock x:Name="TrailWidthValue" Grid.Row="1" Grid.Column="2" Style="{StaticResource FieldValue}"/>
+                        <TextBlock Grid.Row="2" Text="不透明度" Style="{StaticResource FieldLabel}"/>
+                        <Slider x:Name="TrailAlphaSlider" Grid.Row="2" Grid.Column="1" Minimum="10" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" ValueChanged="OnTrailSliderChanged" ToolTip="轨迹线的不透明度"/>
+                        <TextBlock x:Name="TrailAlphaValue" Grid.Row="2" Grid.Column="2" Style="{StaticResource FieldValue}"/>
+                        <TextBlock Grid.Row="3" Text="起画距离" Style="{StaticResource FieldLabel}"/>
+                        <Slider x:Name="TrailStartSlider" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="5" ValueChanged="OnTrailSliderChanged" ToolTip="按住右键移动多远后开始画线"/>
+                        <TextBlock x:Name="TrailStartValue" Grid.Row="3" Grid.Column="2" Style="{StaticResource FieldValue}"/>
+                    </Grid>
 
                     <!-- HUD controls -->
                     <DockPanel Margin="0,0,0,10">
@@ -121,6 +133,7 @@
                             <TextBox x:Name="HudFontBox" Width="132" LostFocus="OnVisualChanged" KeyDown="OnVisualBoxKeyDown"/>
                         </StackPanel>
                     </WrapPanel>
+                    <TextBlock x:Name="VisualErrorText" Style="{StaticResource FieldError}"/>
 
                     <DockPanel>
                         <CheckBox x:Name="ShowOsdCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnVisualChanged" Unchecked="OnVisualChanged"/>
@@ -132,66 +145,106 @@
             <!-- Exact MouseGestureZ Feel Tuning -->
             <Border Style="{StaticResource FluentCard}" Margin="0">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,12">
+                    <DockPanel Margin="0,0,0,14">
                         <Button DockPanel.Dock="Right" Content="一键恢复原版手感" Click="OnResetClassicFeel"/>
-                        <TextBlock Text="识别算法与原版手感参数" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                        <TextBlock Text="识别与手感" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
 
-                    <WrapPanel Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="判定阈值(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="ThresholdBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="采样间隔(ms):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="IntervalBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="停顿死区(px):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TimeoutThresholdBox" Width="54" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="停顿超时(ms):" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TimeoutMsBox" Width="62" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="水平长距:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="LongXBox" Width="58" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="垂直长距:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <TextBox x:Name="LongYBox" Width="58" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="超时行为:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="TimeoutActionCombo" Width="158" SelectionChanged="OnEngineChanged"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="右键+左键触发时机:" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="RockerModeCombo" Width="196" SelectionChanged="OnEngineChanged"/>
-                        </StackPanel>
-                    </WrapPanel>
-
-                    <DockPanel Margin="0,0,0,8">
+                    <DockPanel Margin="0,0,0,12">
                         <CheckBox x:Name="EightDirCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
-                        <TextBlock Text="启用 8 方向识别（支持斜向 ↖↗↙↘，默认 4 方向）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="8 方向识别" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="增加斜向 ↖ ↗ ↙ ↘，已有的上下左右手势照常可用" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
                     </DockPanel>
-                    <DockPanel Margin="0,0,0,8">
+                    <DockPanel Margin="0,0,0,12">
                         <CheckBox x:Name="DpiScaleCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
-                        <TextBlock Text="按显示器 DPI 自动折算阈值（关闭 = 物理像素，与 4K 原版手感完全一致）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="按显示器缩放折算距离" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="关闭时按物理像素计算，与原版在 4K 屏上的手感一致" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
                     </DockPanel>
-                    <DockPanel Margin="0,0,0,8">
+                    <DockPanel Margin="0,0,0,12">
                         <CheckBox x:Name="PreventCtxtCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
-                        <TextBlock Text="划错手势时抑制右键菜单（关闭 = 原版 PrvntCtxtMenu=0，未匹配时放行右键）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="划错手势时不弹右键菜单" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="关闭时与原版相同：没有匹配的手势会放行右键" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
                     </DockPanel>
-                    <DockPanel Margin="0,0,0,8">
+                    <DockPanel Margin="0,0,0,12">
                         <CheckBox x:Name="ActiveAsTargetCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
-                        <TextBlock Text="始终以当前活动窗口作为目标（关闭 = 原版 ActiveAsTarget=0，以光标下窗口为目标）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="始终作用于当前活动窗口" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="关闭时与原版相同：作用于光标下的窗口" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
                     </DockPanel>
-                    <DockPanel>
+                    <DockPanel Margin="0,0,0,12">
                         <CheckBox x:Name="ActivateOnDownCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnEngineChanged" Unchecked="OnEngineChanged"/>
-                        <TextBlock Text="右键按下时立即激活光标下的非活动窗口（自动排除 Chrome_WidgetWin_2）" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="按下右键时激活光标下的窗口" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="自动跳过 Chrome 的弹出层（Chrome_WidgetWin_2）" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
                     </DockPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <ComboBox x:Name="TimeoutActionCombo" DockPanel.Dock="Right" Width="236" VerticalAlignment="Center" SelectionChanged="OnEngineChanged"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="中途停顿过久时" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="停顿时间在下方“高级参数”里设置" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <ComboBox x:Name="RockerModeCombo" DockPanel.Dock="Right" Width="236" VerticalAlignment="Center" SelectionChanged="OnEngineChanged"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="右键 + 左键的触发时机" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="松开左键触发时，按下后还能看清提示" Style="{StaticResource CaptionText}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Expander x:Name="AdvancedExpander" Header="高级参数（距离与时间）">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="32"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="px" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="ThresholdBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="判定阈值" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="ms" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="IntervalBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="采样间隔" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="px" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="TimeoutThresholdBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="停顿死区" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="ms" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="TimeoutMsBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="停顿超时" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="2" Grid.Column="0" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="px" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="LongXBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="水平长距" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="2" Grid.Column="2" Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="px" Width="28" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryTextBrush}"/>
+                                <TextBox x:Name="LongYBox" DockPanel.Dock="Right" Width="76" LostFocus="OnEngineChanged" KeyDown="OnEngineBoxKeyDown"/>
+                                <TextBlock Text="垂直长距" Style="{StaticResource FieldLabel}"/>
+                            </DockPanel>
+                        </Grid>
+                    </Expander>
+                    <TextBlock x:Name="EngineErrorText" Style="{StaticResource FieldError}"/>
                 </StackPanel>
             </Border>
         </StackPanel>

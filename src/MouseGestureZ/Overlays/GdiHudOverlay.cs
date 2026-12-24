@@ -15,6 +15,15 @@ namespace MouseGestureZ.Overlays;
 /// </summary>
 internal sealed class GdiHudOverlay : LayeredOverlayBase
 {
+    /// <summary>Everything the picture depends on. VisualSettings is compared by reference: a reload creates a new one.</summary>
+    private readonly record struct ContentKey(string Text, bool Matched, uint Dpi, VisualSettings Visual);
+
+    private ContentKey? _shown;
+    private int _shownWidth;
+    private int _shownHeight;
+    private int _shownX;
+    private int _shownY;
+
     public void UpdateHud(int physX, int physY, string arrows, string actionLabel, bool matched, VisualSettings visual)
     {
         if (string.IsNullOrEmpty(arrows)) return;
@@ -23,6 +32,20 @@ internal sealed class GdiHudOverlay : LayeredOverlayBase
         float scale = Math.Max(1.0f, dpi / 96.0f);
 
         string display = string.IsNullOrWhiteSpace(actionLabel) ? arrows : $"{arrows}  ·  {actionLabel}";
+
+        // The HUD follows the cursor many times a second but its text changes once per direction, so most updates only
+        // have to move the window that is already on screen
+        var key = new ContentKey(display, matched, dpi, visual);
+        if (_shown == key)
+        {
+            var (moveX, moveY) = ComputePosition(physX, physY, _shownWidth, _shownHeight, scale, visual);
+            if (moveX == _shownX && moveY == _shownY) return;
+            MoveWindow(moveX, moveY);
+            _shownX = moveX;
+            _shownY = moveY;
+            return;
+        }
+
         string fontName = string.IsNullOrWhiteSpace(visual.HudFontFamily) ? "Microsoft YaHei UI" : visual.HudFontFamily;
         float fontSizePx = (float)Math.Clamp(visual.HudFontSize, 9, 32) * scale;
 
@@ -68,6 +91,17 @@ internal sealed class GdiHudOverlay : LayeredOverlayBase
             g.DrawString(display, font, fgBrush, padX + 1, padY + 1);
         }
 
+        var (x, y) = ComputePosition(physX, physY, bmpW, bmpH, scale, visual);
+        PresentBitmap(bmp, x, y);
+        _shown = key;
+        _shownWidth = bmpW;
+        _shownHeight = bmpH;
+        _shownX = x;
+        _shownY = y;
+    }
+
+    private static (int X, int Y) ComputePosition(int physX, int physY, int bmpW, int bmpH, float scale, VisualSettings visual)
+    {
         IntPtr hMon = Win32Api.MonitorFromPoint(new Win32Api.POINT { X = physX, Y = physY }, Win32Api.MONITOR_DEFAULTTONEAREST);
         var mi = new Win32Api.MONITORINFO { cbSize = Marshal.SizeOf<Win32Api.MONITORINFO>() };
         Win32Api.GetMonitorInfo(hMon, ref mi);
@@ -89,8 +123,12 @@ internal sealed class GdiHudOverlay : LayeredOverlayBase
             y = Math.Max(mi.rcWork.Top + 4, y);
         }
 
-        PresentBitmap(bmp, x, y);
+        return (x, y);
     }
 
-    public void HideHud() => HideWindow();
+    public void HideHud()
+    {
+        HideWindow();
+        _shown = null;
+    }
 }

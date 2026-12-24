@@ -24,27 +24,31 @@ public partial class EdgeTriggersPage : System.Windows.Controls.UserControl
         public bool Enabled { get => Rule.Enabled; set { if (Rule.Enabled != value) { Rule.Enabled = value; _cfg.Save(); } } }
         public string Name => Rule.Name;
         public string ZoneAndEvent => $"{ZoneName} · {EventName}";
-        public string ZoneName => Rule.Zone switch
-        {
-            ScreenEdgeZone.Left => "左边缘",
-            ScreenEdgeZone.Right => "右边缘",
-            ScreenEdgeZone.Top => "上边缘",
-            ScreenEdgeZone.Bottom => "下边缘",
-            ScreenEdgeZone.TopLeft => "左上角",
-            ScreenEdgeZone.TopRight => "右上角",
-            ScreenEdgeZone.BottomLeft => "左下角",
-            ScreenEdgeZone.BottomRight => "右下角",
-            _ => Rule.Zone.ToString()
-        };
-        public string EventName => Rule.Event switch
-        {
-            EdgeEventKind.WheelUp => "滚轮↑",
-            EdgeEventKind.WheelDown => "滚轮↓",
-            EdgeEventKind.MiddleClick => "中键",
-            _ => Rule.Event.ToString()
-        };
+        public string ZoneName => DescribeZone(Rule.Zone);
+        public string EventName => DescribeEvent(Rule.Event);
         public string ActionSummary => string.Join(" → ", Rule.Actions.Select(ActionExecutor.DescribeAction));
     }
+
+    private static string DescribeZone(ScreenEdgeZone zone) => zone switch
+    {
+        ScreenEdgeZone.Left => "左边缘",
+        ScreenEdgeZone.Right => "右边缘",
+        ScreenEdgeZone.Top => "上边缘",
+        ScreenEdgeZone.Bottom => "下边缘",
+        ScreenEdgeZone.TopLeft => "左上角",
+        ScreenEdgeZone.TopRight => "右上角",
+        ScreenEdgeZone.BottomLeft => "左下角",
+        ScreenEdgeZone.BottomRight => "右下角",
+        _ => zone.ToString()
+    };
+
+    private static string DescribeEvent(EdgeEventKind kind) => kind switch
+    {
+        EdgeEventKind.WheelUp => "滚轮↑",
+        EdgeEventKind.WheelDown => "滚轮↓",
+        EdgeEventKind.MiddleClick => "中键",
+        _ => kind.ToString()
+    };
 
     public EdgeTriggersPage(ConfigService configService)
     {
@@ -102,8 +106,10 @@ public partial class EdgeTriggersPage : System.Windows.Controls.UserControl
         };
         w.PreviewKeyDown += (_, ke) => { if (ke.Key == Key.Escape) { w.DialogResult = false; w.Close(); } };
         var panel = new StackPanel { Margin = new Thickness(18) };
-        var zoneCombo = new System.Windows.Controls.ComboBox { ItemsSource = Enum.GetValues<ScreenEdgeZone>(), SelectedIndex = 0, Margin = new Thickness(0, 6, 0, 12) };
-        var evCombo = new System.Windows.Controls.ComboBox { ItemsSource = Enum.GetValues<EdgeEventKind>(), SelectedIndex = 0, Margin = new Thickness(0, 6, 0, 16) };
+        var zones = Enum.GetValues<ScreenEdgeZone>();
+        var events = Enum.GetValues<EdgeEventKind>();
+        var zoneCombo = new System.Windows.Controls.ComboBox { ItemsSource = zones.Select(DescribeZone).ToList(), SelectedIndex = 0, Margin = new Thickness(0, 6, 0, 12) };
+        var evCombo = new System.Windows.Controls.ComboBox { ItemsSource = events.Select(DescribeEvent).ToList(), SelectedIndex = 0, Margin = new Thickness(0, 6, 0, 16) };
         var okBtn = new System.Windows.Controls.Button { Content = "下一步：配置动作", Style = (Style)FindResource("AccentButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         okBtn.Click += (_, _) => { w.DialogResult = true; w.Close(); };
 
@@ -115,15 +121,15 @@ public partial class EdgeTriggersPage : System.Windows.Controls.UserControl
         w.Content = panel;
 
         if (w.ShowDialog() != true) return;
-        var zone = (ScreenEdgeZone)zoneCombo.SelectedItem!;
-        var ev = (EdgeEventKind)evCombo.SelectedItem!;
+        var zone = zones[Math.Max(0, zoneCombo.SelectedIndex)];
+        var ev = events[Math.Max(0, evCombo.SelectedIndex)];
 
         var actDlg = new ActionChainDialog(new[] { new ActionStep { Type = ActionType.SystemVolumeUp } }) { Owner = Window.GetWindow(this) };
         if (actDlg.ShowDialog() != true) return;
 
         _configService.Current.EdgeTriggers.Add(new EdgeTriggerRule
         {
-            Name = $"{zone} {ev}",
+            Name = $"{DescribeZone(zone)}{DescribeEvent(ev)}：{string.Join(" → ", actDlg.ResultSteps.Select(ActionExecutor.DescribeAction))}",
             Enabled = true,
             Zone = zone,
             Event = ev,

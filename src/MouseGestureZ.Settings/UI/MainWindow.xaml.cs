@@ -1,10 +1,12 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using MouseGestureZ.Native;
 using MouseGestureZ.Services;
+using MouseGestureZ.UI.Dialogs;
 using MouseGestureZ.UI.Pages;
 
 namespace MouseGestureZ.UI;
@@ -12,15 +14,21 @@ namespace MouseGestureZ.UI;
 public partial class MainWindow : Window
 {
     private readonly ConfigService _configService;
-    private readonly GesturesPage _gesturesPage;
-    private readonly HotkeysPage _hotkeysPage;
-    private readonly EdgeTriggersPage _edgeTriggersPage;
-    private readonly TargetsPage _targetsPage;
-    private readonly AppearancePage _appearancePage;
-    private readonly LogsPage _logsPage;
-    private readonly SettingsPage _settingsPage;
+    private readonly LogService _logService;
+    private readonly StartupService _startupService;
+
+    // Pages are built when first opened: most visits only touch one of the seven
+    private GesturesPage? _gesturesPage;
+    private HotkeysPage? _hotkeysPage;
+    private EdgeTriggersPage? _edgeTriggersPage;
+    private TargetsPage? _targetsPage;
+    private AppearancePage? _appearancePage;
+    private LogsPage? _logsPage;
+    private SettingsPage? _settingsPage;
+
     private readonly FileSystemWatcher? _configWatcher;
     private readonly DispatcherTimer _reloadDebounceTimer;
+    private readonly DispatcherTimer _statusTimer;
     private long _lastSelfSaveTick;
     private bool _loading;
 
@@ -29,13 +37,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         _configService = configService;
 
-        _gesturesPage = new GesturesPage(configService);
-        _hotkeysPage = new HotkeysPage(configService);
-        _edgeTriggersPage = new EdgeTriggersPage(configService);
-        _targetsPage = new TargetsPage(configService);
-        _appearancePage = new AppearancePage(configService);
-        _logsPage = new LogsPage(logService);
-        _settingsPage = new SettingsPage(configService, startupService, RefreshAllPages);
+        _startupService = startupService;
+        _logService = logService;
 
         _configService.ConfigChanged += _ => _lastSelfSaveTick = Environment.TickCount64;
 
@@ -45,9 +48,16 @@ public partial class MainWindow : Window
         {
             _reloadDebounceTimer.Stop();
             if (Environment.TickCount64 - _lastSelfSaveTick < 700) return;
-            _configService.Reload(notify: false);
+            if (!_configService.Reload(notify: false)) return;
+            // The rows on screen still point into the configuration that was just replaced. Without a refresh, their
+            // switches would keep changing the old objects and nothing would be saved.
+            RefreshCurrentPage();
             SyncGlobalToggle();
         };
+
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _statusTimer.Tick += (_, _) => UpdateStatus();
+        _statusTimer.Start();
 
         try
         {
@@ -67,7 +77,7 @@ public partial class MainWindow : Window
         catch { }
 
         SyncGlobalToggle();
-        PageHost.Content = _gesturesPage;
+        PageHost.Content = _gesturesPage = new GesturesPage(configService);
     }
 
     private void OnExternalConfigChanged(object sender, FileSystemEventArgs e)
@@ -89,6 +99,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _appearancePage?.FlushPendingSave();
+        _statusTimer.Stop();
         _reloadDebounceTimer.Stop();
         if (_configWatcher != null)
         {
@@ -101,44 +113,80 @@ public partial class MainWindow : Window
     public void SyncGlobalToggle()
     {
         _loading = true;
-        bool en = _configService.Current.Engine.Enabled;
-        GlobalEnableCheck.IsChecked = en;
-        StatusSubtitle.Text = en ? "运行中" : "已暂停";
-        StatusDot.Fill = (System.Windows.Media.Brush)FindResource(en ? "SuccessBrush" : "TertiaryTextBrush");
+        GlobalEnableCheck.IsChecked = _configService.Current.Engine.Enabled;
         _loading = false;
+        UpdateStatus();
+    }
+
+    /// <summary>The config only says what the daemon should do. Whether it is running at all has to be checked.</summary>
+    private void UpdateStatus()
+    {
+        bool running = DaemonIpcServer.IsInstanceRunning(DaemonIpcServer.DaemonMutexName);
+        bool enabled = _configService.Current.Engine.Enabled;
+        StatusSubtitle.Text = !running ? "后台未运行" : enabled ? "运行中" : "已暂停";
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
+            !running ? "DangerBrush" : enabled ? "SuccessBrush" : "TertiaryTextBrush");
+        StartDaemonBtn.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnStartDaemon(object sender, RoutedEventArgs e)
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "MouseGestureZ.exe");
+        try
+        {
+            if (!File.Exists(exe)) throw new FileNotFoundException($"未找到后台程序：{exe}");
+            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory });
+        }
+        catch (Exception ex)
+        {
+            FluentDialog.ShowAlert(this, "无法启动后台程序", ex.Message);
+        }
     }
 
     public void RefreshAllPages()
     {
         ThemeManager.ApplyTheme(_configService.Current.Visual.Theme);
         SyncGlobalToggle();
-        _gesturesPage.RefreshAll();
-        _hotkeysPage.RefreshAll();
-        _edgeTriggersPage.RefreshAll();
-        _targetsPage.RefreshAll();
-        _appearancePage.RefreshAll();
-        _settingsPage.RefreshAll();
+        RefreshCurrentPage();
+    }
+
+    /// <summary>Only the visible page matters: every other page refreshes when it is opened.</summary>
+    private void RefreshCurrentPage()
+    {
+        switch (PageHost.Content)
+        {
+            case GesturesPage p: p.RefreshAll(); break;
+            case HotkeysPage p: p.RefreshAll(); break;
+            case EdgeTriggersPage p: p.RefreshAll(); break;
+            case TargetsPage p: p.RefreshAll(); break;
+            case AppearancePage p: p.RefreshAll(); break;
+            case SettingsPage p: p.RefreshAll(); break;
+        }
     }
 
     private void OnNavChecked(object sender, RoutedEventArgs e)
     {
-        if (PageHost == null) return;
-        if (sender == NavGestures) { _gesturesPage.RefreshAll(); PageHost.Content = _gesturesPage; }
-        else if (sender == NavHotkeys) { _hotkeysPage.RefreshAll(); PageHost.Content = _hotkeysPage; }
-        else if (sender == NavEdges) { _edgeTriggersPage.RefreshAll(); PageHost.Content = _edgeTriggersPage; }
-        else if (sender == NavTargets) { _targetsPage.RefreshAll(); PageHost.Content = _targetsPage; }
-        else if (sender == NavAppearance) { _appearancePage.RefreshAll(); PageHost.Content = _appearancePage; }
-        else if (sender == NavLogs) { _logsPage.RefreshLogs(); PageHost.Content = _logsPage; }
-        else if (sender == NavSettings) { _settingsPage.RefreshAll(); PageHost.Content = _settingsPage; }
+        if (PageHost == null || _configService == null) return;
+        System.Windows.Controls.UserControl? page = null;
+        if (sender == NavGestures) page = _gesturesPage ??= new GesturesPage(_configService);
+        else if (sender == NavHotkeys) page = _hotkeysPage ??= new HotkeysPage(_configService);
+        else if (sender == NavEdges) page = _edgeTriggersPage ??= new EdgeTriggersPage(_configService);
+        else if (sender == NavTargets) page = _targetsPage ??= new TargetsPage(_configService);
+        else if (sender == NavAppearance) page = _appearancePage ??= new AppearancePage(_configService);
+        else if (sender == NavLogs) page = _logsPage ??= new LogsPage(_logService);
+        else if (sender == NavSettings) page = _settingsPage ??= new SettingsPage(_configService, _startupService, RefreshAllPages);
+        if (page == null) return;
+
+        PageHost.Content = page;
+        if (page is LogsPage logs) logs.RefreshLogs();
+        else RefreshCurrentPage();
     }
 
     private void OnGlobalEnableChanged(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        bool en = GlobalEnableCheck.IsChecked == true;
-        _configService.Current.Engine.Enabled = en;
+        _configService.Current.Engine.Enabled = GlobalEnableCheck.IsChecked == true;
         _configService.Save();
-        StatusSubtitle.Text = en ? "运行中" : "已暂停";
-        StatusDot.Fill = (System.Windows.Media.Brush)FindResource(en ? "SuccessBrush" : "TertiaryTextBrush");
+        UpdateStatus();
     }
 }

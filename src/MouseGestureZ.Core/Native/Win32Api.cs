@@ -34,6 +34,7 @@ public static class Win32Api
     public const int SC_RESTORE = 0xF120;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_DESKTOPSWITCH = 0x0020;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
@@ -52,6 +53,8 @@ public static class Win32Api
     public const long WS_EX_NOREDIRECTIONBITMAP = 0x00200000L;
 
     public const uint GW_OWNER = 4;
+    public const int SM_XVIRTUALSCREEN = 76;
+    public const int SM_YVIRTUALSCREEN = 77;
     public const int SM_CXVIRTUALSCREEN = 78;
     public const int SM_CYVIRTUALSCREEN = 79;
     public const uint TH32CS_SNAPMODULE = 0x00000008;
@@ -438,6 +441,60 @@ public static class Win32Api
 
     [DllImport("ntdll.dll")]
     public static extern int NtResumeProcess(IntPtr processHandle);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint message, uint action, IntPtr pChangeFilterStruct);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct THREAD_POWER_THROTTLING_STATE
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetThreadInformation(IntPtr hThread, int threadInformationClass,
+        ref THREAD_POWER_THROTTLING_STATE threadInformation, uint threadInformationSize);
+
+    /// <summary>Lets a broadcast from a medium-integrity process (Explorer) reach this window when we run elevated.</summary>
+    public static void AllowMessageFromLowerIntegrity(IntPtr hwnd, uint message)
+    {
+        const uint MSGFLT_ALLOW = 1;
+        try { ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, IntPtr.Zero); } catch { }
+    }
+
+    /// <summary>
+    /// Opts the calling thread out of EcoQoS. Windowless processes are otherwise candidates for efficiency cores and low
+    /// clocks on laptops, which is the wrong trade for a thread every mouse event has to pass through.
+    /// </summary>
+    public static void DisablePowerThrottlingForCurrentThread()
+    {
+        try
+        {
+            const int ThreadPowerThrottling = 3;
+            var state = new THREAD_POWER_THROTTLING_STATE { Version = 1, ControlMask = 1, StateMask = 0 };
+            SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, ref state, (uint)Marshal.SizeOf<THREAD_POWER_THROTTLING_STATE>());
+        }
+        catch { }
+    }
+
+    /// <summary>True if the window's thread answers within <paramref name="timeoutMs"/>. Never blocks longer than that.</summary>
+    public static bool IsWindowResponsive(IntPtr hwnd, uint timeoutMs)
+    {
+        const uint SMTO_ABORTIFHUNG = 0x0002;
+        return hwnd != IntPtr.Zero
+            && SendMessageTimeout(hwnd, 0, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, timeoutMs, out _) != IntPtr.Zero;
+    }
 
     [DllImport("oleacc.dll")]
     public static extern int AccessibleObjectFromPoint(POINT pt,

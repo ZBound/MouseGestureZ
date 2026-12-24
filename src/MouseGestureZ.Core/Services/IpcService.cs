@@ -16,6 +16,30 @@ namespace MouseGestureZ.Services;
 public sealed class DaemonIpcServer : IDisposable
 {
     public const string PipeName = "MouseGestureZ_Daemon_IPC_v2";
+    public const string DaemonMutexName = "Local\\MouseGestureZ_Daemon_SingleInstance";
+    public const string SettingsMutexName = "Local\\MouseGestureZ_Settings_SingleInstance";
+
+    /// <summary>
+    /// Whether the process that owns this instance mutex is alive. The kernel removes the mutex with its last handle, so
+    /// this stays correct after a crash or a kill.
+    /// </summary>
+    public static bool IsInstanceRunning(string mutexName)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(mutexName, out var m)) return false;
+            m.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true; // exists, but belongs to an elevated instance
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private readonly CancellationTokenSource _cts = new();
     private readonly Action<string> _onCommand;

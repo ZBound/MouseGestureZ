@@ -18,7 +18,7 @@
                 <Button Content="复制全部日志" Click="OnCopy" Margin="0,0,8,0"/>
                 <Button Content="清空日志" Style="{StaticResource DangerButton}" Click="OnClear"/>
             </StackPanel>
-            <TextBlock Text="最多保留最近 500 条运行事件" VerticalAlignment="Center" Style="{StaticResource CaptionText}"/>
+            <TextBlock Text="日志超过 128 KB 时自动清理，保留最近 200 条" VerticalAlignment="Center" Style="{StaticResource CaptionText}"/>
         </DockPanel>
 
         <Border Grid.Row="2" Style="{StaticResource FluentCard}" Padding="8" Margin="0">
@@ -27,8 +27,7 @@
                      BorderThickness="0"
                      FontFamily="{DynamicResource MonoFont}"
                      FontSize="12"
-                     Foreground="{DynamicResource PrimaryTextBrush}"
-                     DisplayMemberPath="Formatted"/>
+                     Foreground="{DynamicResource PrimaryTextBrush}"/>
         </Border>
     </Grid>
 </UserControl>

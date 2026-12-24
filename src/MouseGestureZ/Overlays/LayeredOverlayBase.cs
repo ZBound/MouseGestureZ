@@ -209,6 +209,15 @@ public abstract class LayeredOverlayBase : NativeWindow, IDisposable
         }
     }
 
+    /// <summary>Moves the window without redrawing it: the compositor keeps the last presented bitmap.</summary>
+    protected void MoveWindow(int screenX, int screenY)
+    {
+        if (Handle == IntPtr.Zero) return;
+        Win32Api.SetWindowPos(
+            Handle, IntPtr.Zero, screenX, screenY, 0, 0,
+            Win32Api.SWP_NOSIZE | Win32Api.SWP_NOZORDER | Win32Api.SWP_NOACTIVATE);
+    }
+
     protected void EnsureShownNoActivate()
     {
         if (!_visible && Handle != IntPtr.Zero)

@@ -5,7 +5,8 @@
 ## 双进程架构（与原版 MouseGestureZ.ahk + MG_Edit.ahk 一致）
 
 - **`MouseGestureZ.exe`（纯 Win32 + GDI+ 后台常驻守护进程，零 WPF 依赖）**
-  - 独立低级钩子消息循环，钩子最后安装，彻底消除启动卡顿与系统超时卸钩；
+  - 低级钩子与手势识别运行在独立线程（`InputThread`），绘制、日志、配置读写都在其他线程，不会拖住鼠标；跨进程查询一律限时；
+  - 钩子最后安装，消除启动卡顿；
   - 纯 GDI+ `UpdateLayeredWindow` 物理像素平滑贝塞尔轨迹与双预设 HUD/OSD，空闲即释放画布位图；
   - 常驻内存约 **20–30 MB**（相比单进程 WPF 版下降约 85%）。
 - **`MouseGestureZ.Settings.exe`（独立 Fluent Design 2 设置程序）**

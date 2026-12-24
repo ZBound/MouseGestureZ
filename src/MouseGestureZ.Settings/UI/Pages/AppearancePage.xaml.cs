@@ -130,6 +130,7 @@ public partial class AppearancePage : System.Windows.Controls.UserControl
         PreviewHudArrows.Foreground = PreviewHudSep.Foreground = PreviewHudAction.Foreground = fg;
         PreviewHudArrows.FontFamily = PreviewHudSep.FontFamily = PreviewHudAction.FontFamily = font;
         PreviewHudArrows.FontSize = PreviewHudSep.FontSize = PreviewHudAction.FontSize = fs;
+        PreviewHudBorder.Padding = ThemeManager.CenteredPadding(12, 6, font, fs);
     }
 
     private void ScheduleSave()

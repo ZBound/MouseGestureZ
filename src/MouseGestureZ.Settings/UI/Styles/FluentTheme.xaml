@@ -31,6 +31,12 @@
     <FontFamily x:Key="MonoFont">Consolas, Microsoft YaHei UI</FontFamily>
     <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
 
+    <!-- Overwritten by ThemeManager so that text sits in the optical middle with the font that is really used -->
+    <Thickness x:Key="BadgePadding">10,5</Thickness>
+    <Thickness x:Key="TagPadding">7,2</Thickness>
+    <Thickness x:Key="SegmentPadding">14,5</Thickness>
+    <Thickness x:Key="ButtonPadding">14,7</Thickness>
+
     <Style TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
     </Style>
@@ -65,7 +71,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="Padding" Value="10,5"/>
+        <Setter Property="Padding" Value="{DynamicResource BadgePadding}"/>
         <Setter Property="MinWidth" Value="78"/>
     </Style>
 
@@ -80,7 +86,7 @@
     <Style x:Key="GroupTag" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource TagBgBrush}"/>
         <Setter Property="CornerRadius" Value="4"/>
-        <Setter Property="Padding" Value="7,2"/>
+        <Setter Property="Padding" Value="{DynamicResource TagPadding}"/>
     </Style>
 
     <!-- Typography -->
@@ -152,7 +158,7 @@
         <Setter Property="Background" Value="{DynamicResource ControlBgBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="14,7"/>
+        <Setter Property="Padding" Value="{DynamicResource ButtonPadding}"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
@@ -287,7 +293,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="14,5" MinWidth="72">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="{DynamicResource SegmentPadding}" MinWidth="72">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>

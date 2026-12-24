@@ -6,7 +6,7 @@
         Width="1040" Height="700"
         MinWidth="860" MinHeight="580"
         WindowStartupLocation="CenterScreen"
-        FontFamily="{DynamicResource UiFont}"
+        FontFamily="{DynamicResource UiFont}" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
         Background="{DynamicResource AppBgBrush}">
     <Grid>
         <Grid.ColumnDefinitions>

@@ -106,7 +106,7 @@ internal sealed class DaemonApplicationContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _captureWatch;
     private IntPtr _desktopSwitchHook;
     private readonly GdiTrailOverlay _trailOverlay;
-    private readonly GdiHudOverlay _hudOverlay;
+    private readonly HudThread _hud;
     private readonly GdiOsdToast _osdToast;
     private readonly TrayIconManager _tray;
     private readonly DaemonIpcServer _ipc;
@@ -134,16 +134,16 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         _hotkeyEngine = new HotkeyEngine(_config, _executor, _log);
 
         _trailOverlay = new GdiTrailOverlay();
-        _hudOverlay = new GdiHudOverlay();
+        _hud = new HudThread(() => _config.Current.Visual, _log);
         _osdToast = new GdiOsdToast();
 
-        // The engine raises these on the input thread; all drawing happens on the UI thread
-        var presenter = new OverlayPresenter(_trailOverlay, _hudOverlay, () => _config.Current.Visual, InvokeOnLoop);
-        _gestureEngine.TrailStarted += presenter.BeginTrail;
-        _gestureEngine.TrailPointsBatchAdded += presenter.AddPoints;
-        _gestureEngine.TrailCleared += presenter.ClearTrail;
-        _gestureEngine.HudUpdated += presenter.ShowHud;
-        _gestureEngine.HudHidden += presenter.HideHud;
+        // The engine raises these on the input thread. The trail and toasts are drawn on the UI thread, the HUD on its own
+        var trail = new TrailPresenter(_trailOverlay, () => _config.Current.Visual, InvokeOnLoop, _hud.BringToFront);
+        _gestureEngine.TrailStarted += trail.BeginTrail;
+        _gestureEngine.TrailPointsBatchAdded += trail.AddPoints;
+        _gestureEngine.TrailCleared += trail.ClearTrail;
+        _gestureEngine.HudUpdated += _hud.Show;
+        _gestureEngine.HudHidden += _hud.Hide;
         _executor.OsdToastRequested += msg =>
             InvokeOnLoop(() => _osdToast.ShowToast(msg, _config.Current.Visual.OsdDurationMs));
 
@@ -317,7 +317,7 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         _windowTracker.Dispose();
         _tray.Dispose();
         _trailOverlay.Dispose();
-        _hudOverlay.Dispose();
+        _hud.Dispose();
         _osdToast.Dispose();
         _uiInvoker.Dispose();
         _log.Flush();

@@ -98,6 +98,7 @@ public partial class EdgeTriggersPage : System.Windows.Controls.UserControl
             FontFamily = ThemeManager.UiFontFamily,
             Background = (System.Windows.Media.Brush)FindResource("AppBgBrush")
         };
+        ThemeManager.UseCrispText(w);
         w.SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(w).Handle;

@@ -1,8 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using MouseGestureZ.Native;
@@ -37,52 +34,22 @@ internal sealed class GdiOsdToast : LayeredOverlayBase
 
         uint dpi = Win32Api.GetDpiAtPoint(pt);
         float scale = Math.Max(1.0f, dpi / 96.0f);
-        float fontSize = 14f * scale;
-        int padX = (int)Math.Round(18 * scale);
-        int padY = (int)Math.Round(10 * scale);
-        float radius = 12f * scale;
+        using var bmp = PillPainter.Render(message, new PillStyle(
+            FontName: "Microsoft YaHei UI",
+            FontPx: 14f * scale,
+            Bold: false,
+            PadX: (int)Math.Round(18 * scale),
+            PadY: (int)Math.Round(10 * scale),
+            Radius: 12f * scale,
+            Back: Color.FromArgb(228, 30, 30, 30),
+            Border: Color.FromArgb(75, 255, 255, 255),
+            BorderWidth: Math.Max(1f, scale * 0.75f),
+            Text: Color.White,
+            MinWidth: 60,
+            MinHeight: 32,
+            MaxTextWidth: Math.Max(200, (int)(mi.rcWork.Width * 0.7))));
 
-        using var font = new Font("Microsoft YaHei UI", fontSize, FontStyle.Regular, GraphicsUnit.Pixel);
-        SizeF textSize;
-        using (var tmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
-        using (var gMeasure = Graphics.FromImage(tmp))
-        {
-            gMeasure.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            textSize = gMeasure.MeasureString(message, font);
-        }
-
-        int maxTextWidth = Math.Max(200, (int)(mi.rcWork.Width * 0.7));
-        bool truncated = textSize.Width > maxTextWidth;
-        if (truncated) textSize.Width = maxTextWidth;
-
-        int w = Math.Max(60, (int)Math.Ceiling(textSize.Width) + padX * 2 + 4);
-        int h = Math.Max(32, (int)Math.Ceiling(textSize.Height) + padY * 2 + 4);
-
-        using var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.Clear(Color.Transparent);
-
-            var rect = new RectangleF(1, 1, w - 3, h - 3);
-            using var path = CreateRoundedRectPath(rect, radius);
-            using var bg = new SolidBrush(Color.FromArgb(228, 30, 30, 30));
-            using var bd = new Pen(Color.FromArgb(75, 255, 255, 255), Math.Max(1f, scale * 0.75f));
-            g.FillPath(bg, path);
-            g.DrawPath(bd, path);
-            if (truncated)
-            {
-                using var ellipsis = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-                g.DrawString(message, font, Brushes.White, new RectangleF(padX + 1, padY + 1, textSize.Width, textSize.Height), ellipsis);
-            }
-            else
-            {
-                g.DrawString(message, font, Brushes.White, padX + 1, padY + 1);
-            }
-        }
-
-        int x = mi.rcWork.Left + (mi.rcWork.Width - w) / 2;
+        int x = mi.rcWork.Left + (mi.rcWork.Width - bmp.Width) / 2;
         int y = mi.rcWork.Top + (int)Math.Round(48 * scale);
         PresentBitmap(bmp, x, y);
 

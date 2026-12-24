@@ -38,11 +38,8 @@ public sealed class GestureEngine : IDisposable
     private long _sessionStartTick;
     private int _uiCaptureDepth;
 
-    // What the HUD currently shows; the rule lookup only runs again when the stroke gains a direction
+    // The stroke the HUD currently shows; there is nothing to report until it gains a direction
     private string _hudSequence = string.Empty;
-    private string _hudArrows = string.Empty;
-    private GestureRule? _hudRule;
-    private Win32Api.POINT _hudPoint;
 
     public bool SuspendedForUiCapture
     {
@@ -74,7 +71,10 @@ public sealed class GestureEngine : IDisposable
     public event Action<int, int, int, int>? TrailStarted;
     public event Action<IReadOnlyList<Win32Api.POINT>>? TrailPointsBatchAdded;
     public event Action? TrailCleared;
-    public event Action<int, int, string, string, bool>? HudUpdated;
+
+    /// <summary>New HUD content: x, y, arrows, rule name, matched, and whether it follows the cursor from here on.</summary>
+    public event Action<int, int, string, string, bool, bool>? HudUpdated;
+
     public event Action? HudHidden;
 
     public GestureEngine(
@@ -279,7 +279,7 @@ public sealed class GestureEngine : IDisposable
         TrailCleared?.Invoke();
 
         if (cfg.Visual.ShowHud)
-            HudUpdated?.Invoke(pt.X, pt.Y, "右+左键", rule.Name, true);
+            HudUpdated?.Invoke(pt.X, pt.Y, "右+左键", rule.Name, true, false);
 
         if (cfg.Engine.RockerLeftTrigger == RockerTriggerMode.OnLeftDown)
         {
@@ -415,7 +415,7 @@ public sealed class GestureEngine : IDisposable
                 TrailCleared?.Invoke();
                 var win = _targetWindow ?? WindowTrackerService.CaptureForeground();
                 if (cfg.Visual.ShowHud)
-                    HudUpdated?.Invoke(data.pt.X, data.pt.Y, GestureRecognizer.FormatSequenceArrows(pat, kind), rule.Name, true);
+                    HudUpdated?.Invoke(data.pt.X, data.pt.Y, GestureRecognizer.FormatSequenceArrows(pat, kind), rule.Name, true, false);
                 _log.Info("Gesture", $"触发滚轮组合手势 [{pat}] -> {rule.Name}");
                 DispatchActions(rule.Actions, win);
                 return true;
@@ -478,17 +478,11 @@ public sealed class GestureEngine : IDisposable
         string seq = _recognizer.Sequence;
         if (string.IsNullOrEmpty(seq)) return;
 
-        bool contentChanged = !string.Equals(seq, _hudSequence, StringComparison.Ordinal);
-        if (!contentChanged && x == _hudPoint.X && y == _hudPoint.Y) return;
+        if (string.Equals(seq, _hudSequence, StringComparison.Ordinal)) return;
 
-        if (contentChanged)
-        {
-            _hudSequence = seq;
-            _hudArrows = GestureRecognizer.FormatSequenceArrows(seq);
-            _hudRule = FindGestureRule(_configService.Current, GestureTriggerKind.RightDragDirections, seq, _targetGroup?.Id);
-        }
-        _hudPoint = new Win32Api.POINT { X = x, Y = y };
-        HudUpdated?.Invoke(x, y, _hudArrows, _hudRule?.Name ?? string.Empty, _hudRule != null);
+        _hudSequence = seq;
+        var rule = FindGestureRule(_configService.Current, GestureTriggerKind.RightDragDirections, seq, _targetGroup?.Id);
+        HudUpdated?.Invoke(x, y, GestureRecognizer.FormatSequenceArrows(seq), rule?.Name ?? string.Empty, rule != null, true);
     }
 
     public static GestureRule? FindGestureRule(AppConfig cfg, GestureTriggerKind kind, string pattern, string? targetGroupId)

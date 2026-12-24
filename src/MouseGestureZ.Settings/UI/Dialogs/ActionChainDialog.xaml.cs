@@ -131,7 +131,7 @@ public partial class ActionChainDialog : Window
                 Param2Label.Text = "命令行参数（支持 {exe} {title} {hwnd} {processPath} {clipboard}）";
                 Param2Label.Visibility = Param2Box.Visibility = Visibility.Visible;
                 FlagCheck.Visibility = Visibility.Visible;
-                HintText.Text = "示例：命令填 powershell.exe，参数填 -NoProfile -Command \"...\"";
+                HintText.Text = "示例：命令填 powershell.exe，参数填 -NoProfile -Command \"...\"\n变量内容只作为参数传入，不会被当成命令执行；PowerShell 代码里请写成 '{title}'，cmd 和批处理会去掉 & | % 等符号。";
                 break;
             case ActionType.ShowOsdToast:
                 Param1Label.Text = "提示文字";

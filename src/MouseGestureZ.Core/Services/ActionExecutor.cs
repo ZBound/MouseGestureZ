@@ -334,7 +334,7 @@ public sealed class ActionExecutor
     {
         if (string.IsNullOrWhiteSpace(pathOrExe)) return;
         string expandedPath = ExpandTemplate(pathOrExe, target);
-        string expandedArgs = ExpandTemplate(args, target);
+        string expandedArgs = CommandTemplate.ExpandArguments(expandedPath, args, target, GetClipboardText);
         string exeName = Path.GetFileNameWithoutExtension(expandedPath);
 
         // Try activating an existing visible window of this process first
@@ -492,7 +492,7 @@ public sealed class ActionExecutor
     {
         if (string.IsNullOrWhiteSpace(fileName)) return;
         string exe = ExpandTemplate(fileName, target);
-        string args = ExpandTemplate(arguments, target);
+        string args = CommandTemplate.ExpandArguments(exe, arguments, target, GetClipboardText);
 
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -505,23 +505,8 @@ public sealed class ActionExecutor
         _log.Info("Command", $"已运行外部命令: {fileName} {arguments}");
     }
 
-    public static string ExpandTemplate(string template, WindowSnapshot target, string? clipboardOverride = null)
-    {
-        if (string.IsNullOrEmpty(template)) return string.Empty;
-        string result = template
-            .Replace("{exe}", target.ProcessName, StringComparison.OrdinalIgnoreCase)
-            .Replace("{title}", target.Title, StringComparison.OrdinalIgnoreCase)
-            .Replace("{hwnd}", target.Hwnd.ToInt64().ToString(), StringComparison.OrdinalIgnoreCase)
-            .Replace("{class}", target.ClassName, StringComparison.OrdinalIgnoreCase)
-            .Replace("{processPath}", target.ProcessPath, StringComparison.OrdinalIgnoreCase);
-
-        if (result.Contains("{clipboard}", StringComparison.OrdinalIgnoreCase))
-        {
-            string clip = clipboardOverride ?? GetClipboardText();
-            result = result.Replace("{clipboard}", clip, StringComparison.OrdinalIgnoreCase);
-        }
-        return result;
-    }
+    public static string ExpandTemplate(string template, WindowSnapshot target, string? clipboardOverride = null) =>
+        CommandTemplate.ExpandText(template, target, () => clipboardOverride ?? GetClipboardText());
 
     private const ushort MenuMaskVk = 0xE8; // Unassigned harmless VK used as Win/Alt menu mask
 

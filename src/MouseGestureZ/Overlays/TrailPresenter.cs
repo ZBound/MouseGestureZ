@@ -6,36 +6,32 @@ using MouseGestureZ.Native;
 namespace MouseGestureZ.Overlays;
 
 /// <summary>
-/// Hands trail and HUD updates from the input thread to the UI thread. The input thread never waits, and at most one
-/// drawing request is ever queued: if the UI thread falls behind, new points join the next batch and only the latest HUD
-/// state is drawn. Posting every update separately would let a slow machine pile up a backlog that keeps drawing after
-/// the gesture is over.
+/// Hands trail updates from the input thread to the UI thread. The input thread never waits, and at most one drawing
+/// request is ever queued: if the UI thread falls behind, new points join the next batch. Posting every update separately
+/// would let a slow machine pile up a backlog that keeps drawing after the gesture is over.
 /// </summary>
-internal sealed class OverlayPresenter
+internal sealed class TrailPresenter
 {
     private readonly record struct TrailStart(int StartX, int StartY, int CurX, int CurY);
-    private readonly record struct HudState(int X, int Y, string Arrows, string Label, bool Matched);
 
     private readonly GdiTrailOverlay _trail;
-    private readonly GdiHudOverlay _hud;
     private readonly Func<VisualSettings> _visual;
     private readonly Action<Action> _postToUi;
+    private readonly Action _trailShown;
     private readonly Action _present;
 
     private readonly object _lock = new();
     private readonly List<Win32Api.POINT> _points = new(128);
     private TrailStart? _start;
-    private HudState? _hudState;
     private bool _clearTrail;
-    private bool _hideHud;
     private bool _queued;
 
-    public OverlayPresenter(GdiTrailOverlay trail, GdiHudOverlay hud, Func<VisualSettings> visual, Action<Action> postToUi)
+    public TrailPresenter(GdiTrailOverlay trail, Func<VisualSettings> visual, Action<Action> postToUi, Action trailShown)
     {
         _trail = trail;
-        _hud = hud;
         _visual = visual;
         _postToUi = postToUi;
+        _trailShown = trailShown;
         _present = Present;
     }
 
@@ -69,25 +65,6 @@ internal sealed class OverlayPresenter
         }
     }
 
-    public void ShowHud(int x, int y, string arrows, string label, bool matched)
-    {
-        lock (_lock)
-        {
-            _hudState = new HudState(x, y, arrows, label, matched);
-            QueuePresent();
-        }
-    }
-
-    public void HideHud()
-    {
-        lock (_lock)
-        {
-            _hudState = null;
-            _hideHud = true;
-            QueuePresent();
-        }
-    }
-
     private void QueuePresent()
     {
         if (_queued) return;
@@ -98,25 +75,25 @@ internal sealed class OverlayPresenter
     private void Present()
     {
         TrailStart? start;
-        HudState? hud;
-        bool clearTrail, hideHud;
+        bool clearTrail;
         Win32Api.POINT[] points;
         lock (_lock)
         {
             _queued = false;
-            (start, hud, clearTrail, hideHud) = (_start, _hudState, _clearTrail, _hideHud);
+            (start, clearTrail) = (_start, _clearTrail);
             points = _points.Count > 0 ? _points.ToArray() : Array.Empty<Win32Api.POINT>();
             _start = null;
-            _hudState = null;
-            _clearTrail = _hideHud = false;
+            _clearTrail = false;
             _points.Clear();
         }
 
-        // Within one pass, clear and hide belong to the previous gesture and come first
+        // Within one pass, clearing belongs to the previous gesture and comes first
         if (clearTrail) _trail.ClearAndHide();
-        if (hideHud) _hud.HideHud();
-        if (start is { } s) _trail.BeginTrail(s.StartX, s.StartY, s.CurX, s.CurY, _visual());
+        if (start is { } s)
+        {
+            _trail.BeginTrail(s.StartX, s.StartY, s.CurX, s.CurY, _visual());
+            _trailShown();
+        }
         if (points.Length > 0) _trail.AddPointsBatch(points);
-        if (hud is { } h) _hud.UpdateHud(h.X, h.Y, h.Arrows, h.Label, h.Matched, _visual());
     }
 }

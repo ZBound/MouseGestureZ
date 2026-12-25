@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="MouseGestureZ：按住右键，画一下">
+<style>
+.t{stroke-dasharray:1;animation:draw 5s ease-in-out infinite}
+.h{animation:hud 5s ease-out infinite}
+@keyframes draw{0%,6%{stroke-dashoffset:1;opacity:1}38%,78%{stroke-dashoffset:0;opacity:1}86%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes hud{0%,30%{opacity:0}38%,78%{opacity:1}86%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.t,.h{animation:none;stroke-dashoffset:0}}
+</style>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7f9fc"/><stop offset="1" stop-color="#e6eff9"/></linearGradient>
+<pattern id="d" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#d2deeb"/></pattern></defs>
+<rect width="1200" height="360" rx="20" fill="url(#g)"/><rect x="540" width="660" height="360" fill="url(#d)"/>
+<g font-family="'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',sans-serif"><text x="64" y="166" font-size="54" font-weight="700" fill="#15181d">MouseGestureZ</text>
+<text x="66" y="218" font-size="25" fill="#5a6675">按住右键，画一下，事情就办了。</text></g>
+<circle cx="610" cy="262" r="9" fill="#0067c0"/>
+<path class="t" pathLength="1" d="M610 262 C 690 266 790 262 850 246 C 905 231 922 196 920 118" fill="none" stroke="#0067c0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+<g class="h"><path d="M920 112 l0 30 7.5 -6.5 5.2 11.5 5.5 -2.5 -5.2 -11.3 9.8 -.8z" fill="#fff" stroke="#15181d" stroke-width="1.8" stroke-linejoin="round"/>
+<rect x="944" y="160" width="222" height="48" rx="13" fill="#202020" stroke="#202020"/><text x="1055" y="191" text-anchor="middle" font-family="'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700" fill="#fff">→ ↑  ·  激活前一个窗口</text></g>
+</svg>

@@ -186,6 +186,43 @@ public sealed class GestureRecognizer
         return string.Join(" ", parts);
     }
 
+    /// <summary>
+    /// 4-direction mode writes a stroke as L/R/U/D and 8-direction mode as numpad digits (4/6/8/2). Both describe the
+    /// same stroke, so rules recorded in one mode have to keep working in the other.
+    /// </summary>
+    public static bool PatternEquals(string? a, string? b)
+    {
+        var x = (a ?? string.Empty).AsSpan().Trim();
+        var y = (b ?? string.Empty).AsSpan().Trim();
+        if (x.Length != y.Length) return false;
+        for (int i = 0; i < x.Length; i++)
+        {
+            if (Canonical(x[i]) != Canonical(y[i])) return false;
+        }
+        return true;
+
+        static char Canonical(char c) => char.ToUpperInvariant(c) switch
+        {
+            'L' => '4',
+            'R' => '6',
+            'U' => '8',
+            'D' => '2',
+            var other => other
+        };
+    }
+
+    /// <summary>True if every character is a direction the recognizer can produce.</summary>
+    public static bool IsValidDirectionPattern(string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern)) return false;
+        foreach (char c in pattern.Trim())
+        {
+            if (char.ToUpperInvariant(c) is not ('L' or 'R' or 'U' or 'D' or (>= '1' and <= '4') or (>= '6' and <= '9')))
+                return false;
+        }
+        return true;
+    }
+
     public static ScreenEdgeZone? DetectScreenEdge(Win32Api.POINT pt, int edgeMarginPx, int cornerSizePx)
     {
         IntPtr hMon = Win32Api.MonitorFromPoint(pt, Win32Api.MONITOR_DEFAULTTONEAREST);

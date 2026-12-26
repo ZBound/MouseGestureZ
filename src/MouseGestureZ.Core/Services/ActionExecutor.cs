@@ -43,8 +43,20 @@ public sealed class ActionExecutor
         }
     }
 
+    private static bool ActsOnWindow(ActionType type) => type is
+        ActionType.MinimizeWindow or ActionType.MaximizeOrRestoreWindow or ActionType.CloseWindow or ActionType.ToggleTopMost
+        or ActionType.AdjustWindowOpacity or ActionType.CenterResetWindow
+        or ActionType.ProcessToggleSuspend or ActionType.ProcessRestart;
+
     private async Task ExecuteSingleAsync(ActionStep step, WindowSnapshot target)
     {
+        // "Close window" on empty desktop would ask Windows to shut down, "minimize" would hide the desktop icons
+        if (ActsOnWindow(step.Type) && WindowTrackerService.IsShellSurface(target.ClassName))
+        {
+            _log.Info("Action", $"目标是桌面或任务栏，已跳过: {DescribeAction(step)}");
+            return;
+        }
+
         switch (step.Type)
         {
             case ActionType.SendKeys:
@@ -240,9 +252,36 @@ public sealed class ActionExecutor
         NotifyToast($"已复制路径：{Path.GetFileName(target.ProcessPath)}");
     }
 
+    // Freezing any of these freezes the desktop itself, including the input needed to undo it
+    private static readonly HashSet<string> NeverSuspend = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "wininit.exe", "services.exe", "lsass.exe", "smss.exe",
+        "svchost.exe", "sihost.exe", "ctfmon.exe", "fontdrvhost.exe", "TextInputHost.exe", "ApplicationFrameHost.exe",
+        "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe", "LockApp.exe", "Taskmgr.exe"
+    };
+
+    /// <summary>Processes we froze stay frozen after we exit, with nothing left that knows how to thaw them.</summary>
+    public void ResumeSuspendedProcesses()
+    {
+        foreach (var (pid, suspended) in _suspendedPids)
+        {
+            if (!suspended) continue;
+            IntPtr hProc = Win32Api.OpenProcess(Win32Api.PROCESS_SUSPEND_RESUME, false, pid);
+            if (hProc == IntPtr.Zero) continue;
+            try { Win32Api.NtResumeProcess(hProc); }
+            finally { Win32Api.CloseHandle(hProc); }
+        }
+        _suspendedPids.Clear();
+    }
+
     private void ToggleProcessSuspend(WindowSnapshot target)
     {
         if (target.ProcessId == 0 || target.ProcessId == (uint)Environment.ProcessId) return;
+        if (NeverSuspend.Contains(target.ProcessName))
+        {
+            NotifyToast($"{target.ProcessName} 是系统关键进程，不能暂停");
+            return;
+        }
         IntPtr hProc = Win32Api.OpenProcess(Win32Api.PROCESS_SUSPEND_RESUME, false, target.ProcessId);
         if (hProc == IntPtr.Zero)
         {
@@ -295,7 +334,7 @@ public sealed class ActionExecutor
     {
         if (string.IsNullOrWhiteSpace(pathOrExe)) return;
         string expandedPath = ExpandTemplate(pathOrExe, target);
-        string expandedArgs = ExpandTemplate(args, target);
+        string expandedArgs = CommandTemplate.ExpandArguments(expandedPath, args, target, GetClipboardText);
         string exeName = Path.GetFileNameWithoutExtension(expandedPath);
 
         // Try activating an existing visible window of this process first
@@ -453,7 +492,7 @@ public sealed class ActionExecutor
     {
         if (string.IsNullOrWhiteSpace(fileName)) return;
         string exe = ExpandTemplate(fileName, target);
-        string args = ExpandTemplate(arguments, target);
+        string args = CommandTemplate.ExpandArguments(exe, arguments, target, GetClipboardText);
 
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -462,25 +501,22 @@ public sealed class ActionExecutor
             WindowStyle = hidden ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal
         };
         Process.Start(psi);
-        _log.Info("Command", $"已运行外部命令: {exe} {args}");
+        // Log the template, not the expanded text: {clipboard} may hold a password, and this file is plain text in %TEMP%
+        _log.Info("Command", $"已运行外部命令: {fileName} {arguments}");
     }
 
-    public static string ExpandTemplate(string template, WindowSnapshot target, string? clipboardOverride = null)
-    {
-        if (string.IsNullOrEmpty(template)) return string.Empty;
-        string result = template
-            .Replace("{exe}", target.ProcessName, StringComparison.OrdinalIgnoreCase)
-            .Replace("{title}", target.Title, StringComparison.OrdinalIgnoreCase)
-            .Replace("{hwnd}", target.Hwnd.ToInt64().ToString(), StringComparison.OrdinalIgnoreCase)
-            .Replace("{class}", target.ClassName, StringComparison.OrdinalIgnoreCase)
-            .Replace("{processPath}", target.ProcessPath, StringComparison.OrdinalIgnoreCase);
+    public static string ExpandTemplate(string template, WindowSnapshot target, string? clipboardOverride = null) =>
+        CommandTemplate.ExpandText(template, target, () => clipboardOverride ?? GetClipboardText());
 
-        if (result.Contains("{clipboard}", StringComparison.OrdinalIgnoreCase))
-        {
-            string clip = clipboardOverride ?? GetClipboardText();
-            result = result.Replace("{clipboard}", clip, StringComparison.OrdinalIgnoreCase);
-        }
-        return result;
+    private const ushort MenuMaskVk = 0xE8; // Unassigned harmless VK used as Win/Alt menu mask
+
+    /// <summary>Marks a held Alt/Win as "used", so releasing it opens neither the app's menu bar nor the Start menu.</summary>
+    public static void SendMenuMaskKey()
+    {
+        var inputs = new List<Win32Api.INPUT>(2);
+        AddKey(inputs, MenuMaskVk, keyUp: false);
+        AddKey(inputs, MenuMaskVk, keyUp: true);
+        Win32Api.SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<Win32Api.INPUT>());
     }
 
     public static void SendKeyCombo(string combo)
@@ -503,9 +539,8 @@ public sealed class ActionExecutor
         // Mask Win/Alt key release so releasing physical Win (e.g. after Ctrl+Win+Z) never opens Start Menu!
         if ((!win && (physLWin || physRWin)) || (!alt && (physLAlt || physRAlt)))
         {
-            const ushort VK_MENU_MASK = 0xE8; // Unassigned harmless VK used as Win/Alt menu mask
-            AddKey(inputs, VK_MENU_MASK, keyUp: false);
-            AddKey(inputs, VK_MENU_MASK, keyUp: true);
+            AddKey(inputs, MenuMaskVk, keyUp: false);
+            AddKey(inputs, MenuMaskVk, keyUp: true);
         }
 
         if (!win && physLWin) AddKey(inputs, 0x5B, keyUp: true);
@@ -549,43 +584,85 @@ public sealed class ActionExecutor
         Win32Api.SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<Win32Api.INPUT>());
     }
 
+    /// <summary>
+    /// Replays a swallowed right-click where it was made. The user has usually moved on by now, so the cursor is put back
+    /// where it is at this moment rather than where the button was released, and the whole sequence goes out in a single
+    /// SendInput call, which real mouse movement cannot interleave with. Setting the position step by step made the
+    /// cursor visibly jump back after every right-click.
+    /// </summary>
     public static void EmulateNativeRightClick(int startX, int startY, int endX, int endY)
     {
-        Win32Api.SetCursorPos(startX, startY);
-        var down = new[] { MakeMouseInput(Win32Api.MOUSEEVENTF_RIGHTDOWN) };
-        Win32Api.SendInput(1, down, Marshal.SizeOf<Win32Api.INPUT>());
-
-        if (startX != endX || startY != endY)
-        {
-            Win32Api.SetCursorPos(endX, endY);
-            Thread.Sleep(1);
-        }
-
-        var up = new[] { MakeMouseInput(Win32Api.MOUSEEVENTF_RIGHTUP) };
-        Win32Api.SendInput(1, up, Marshal.SizeOf<Win32Api.INPUT>());
+        if (!Win32Api.GetCursorPos(out var now)) now = new Win32Api.POINT { X = endX, Y = endY };
+        SendMouse(BuildRightClickReplay(startX, startY, endX, endY, now.X, now.Y));
     }
 
-    public static void EmulateNativeRightDownAndMove(int startX, int startY, int nowX, int nowY)
+    /// <summary>Presses the right button at the start point and leaves it down, with the cursor back at its current position.</summary>
+    public static void EmulateNativeRightDownAndMove(int startX, int startY)
     {
-        Win32Api.SetCursorPos(startX, startY);
-        var down = new[] { MakeMouseInput(Win32Api.MOUSEEVENTF_RIGHTDOWN) };
-        Win32Api.SendInput(1, down, Marshal.SizeOf<Win32Api.INPUT>());
-        Thread.Sleep(1);
-        Win32Api.SetCursorPos(nowX, nowY);
+        if (!Win32Api.GetCursorPos(out var now)) now = new Win32Api.POINT { X = startX, Y = startY };
+        SendMouse(new[]
+        {
+            MouseStep.MoveTo(startX, startY),
+            MouseStep.Button(Win32Api.MOUSEEVENTF_RIGHTDOWN),
+            MouseStep.MoveTo(now.X, now.Y)
+        });
     }
 
-    private static Win32Api.INPUT MakeMouseInput(uint flags) => new()
+    public readonly record struct MouseStep(uint Flags, int X, int Y)
     {
-        type = Win32Api.INPUT_MOUSE,
-        U = new Win32Api.InputUnion
+        public static MouseStep MoveTo(int x, int y) => new(Win32Api.MOUSEEVENTF_MOVE, x, y);
+        public static MouseStep Button(uint flags) => new(flags, 0, 0);
+    }
+
+    public static IReadOnlyList<MouseStep> BuildRightClickReplay(int startX, int startY, int endX, int endY, int nowX, int nowY)
+    {
+        var steps = new List<MouseStep>(5);
+        if (nowX != startX || nowY != startY) steps.Add(MouseStep.MoveTo(startX, startY));
+        steps.Add(MouseStep.Button(Win32Api.MOUSEEVENTF_RIGHTDOWN));
+        if (endX != startX || endY != startY) steps.Add(MouseStep.MoveTo(endX, endY));
+        steps.Add(MouseStep.Button(Win32Api.MOUSEEVENTF_RIGHTUP));
+        if (nowX != endX || nowY != endY) steps.Add(MouseStep.MoveTo(nowX, nowY));
+        return steps;
+    }
+
+    private static void SendMouse(IReadOnlyList<MouseStep> steps)
+    {
+        int left = Win32Api.GetSystemMetrics(Win32Api.SM_XVIRTUALSCREEN);
+        int top = Win32Api.GetSystemMetrics(Win32Api.SM_YVIRTUALSCREEN);
+        int width = Win32Api.GetSystemMetrics(Win32Api.SM_CXVIRTUALSCREEN);
+        int height = Win32Api.GetSystemMetrics(Win32Api.SM_CYVIRTUALSCREEN);
+
+        var inputs = new Win32Api.INPUT[steps.Count];
+        for (int i = 0; i < steps.Count; i++)
         {
-            mi = new Win32Api.MOUSEINPUT
+            var step = steps[i];
+            bool move = step.Flags == Win32Api.MOUSEEVENTF_MOVE;
+            inputs[i] = new Win32Api.INPUT
             {
-                dwFlags = flags,
-                dwExtraInfo = Win32Api.InjectedTag
-            }
+                type = Win32Api.INPUT_MOUSE,
+                U = new Win32Api.InputUnion
+                {
+                    mi = new Win32Api.MOUSEINPUT
+                    {
+                        dx = move ? ToAbsolute(step.X, left, width) : 0,
+                        dy = move ? ToAbsolute(step.Y, top, height) : 0,
+                        dwFlags = move
+                            ? Win32Api.MOUSEEVENTF_MOVE | Win32Api.MOUSEEVENTF_ABSOLUTE | Win32Api.MOUSEEVENTF_VIRTUALDESK
+                            : step.Flags,
+                        dwExtraInfo = Win32Api.InjectedTag
+                    }
+                }
+            };
         }
-    };
+        Win32Api.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32Api.INPUT>());
+    }
+
+    /// <summary>
+    /// Pixel -> SendInput's 0..65535 desktop range. Windows converts back with a truncating division, so round up here:
+    /// that is what makes the round trip land on exactly the same pixel.
+    /// </summary>
+    public static int ToAbsolute(int pixel, int origin, int size) =>
+        size <= 0 ? 0 : (int)(((long)(pixel - origin) * 65536 + size - 1) / size);
 
     private static void AddKey(List<Win32Api.INPUT> list, ushort vk, bool keyUp)
     {

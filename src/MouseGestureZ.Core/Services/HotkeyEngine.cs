@@ -18,6 +18,12 @@ public sealed class HotkeyEngine
     private volatile Dictionary<uint, List<CompiledHotkey>> _lookup = new();
     private int _uiCaptureDepth;
 
+    // Keys whose press we consumed -> last down event, and whether holding the key repeats the action.
+    // Touched only by the hook thread.
+    private readonly Dictionary<uint, (long Tick, bool Repeats)> _consumedKeys = new();
+    // Longer than the slowest keyboard repeat delay (1 s). An older entry means the key-up was never seen.
+    private const int StaleKeyMs = 1500;
+
     public bool SuspendedForUiCapture
     {
         get => Volatile.Read(ref _uiCaptureDepth) > 0;
@@ -59,16 +65,42 @@ public sealed class HotkeyEngine
         _lookup = map;
     }
 
+    /// <summary>Ends a capture whose owner is gone (Settings crashed while a dialog was open).</summary>
+    public void ForceEndUiCapture() => Interlocked.Exchange(ref _uiCaptureDepth, 0);
+
+    /// <summary>Forgets held keys, e.g. after a switch to the UAC or lock desktop, where key-ups are not reported.</summary>
+    public void ResetState() => _consumedKeys.Clear();
+
     public bool HandleKeyboardMessage(int msg, Win32Api.KBDLLHOOKSTRUCT data)
     {
-        if (SuspendedForUiCapture) return false;
+        uint vk = data.vkCode;
+
+        // The app never saw the press, so it must not see the release either
+        if (msg is Win32Api.WM_KEYUP or Win32Api.WM_SYSKEYUP)
+            return _consumedKeys.Count > 0 && _consumedKeys.Remove(vk);
+
         if (msg != Win32Api.WM_KEYDOWN && msg != Win32Api.WM_SYSKEYDOWN)
             return false;
 
+        // Auto-repeat of a hotkey that already fired. Toggles (mute, topmost, suspend) run once per press; stepwise
+        // actions keep repeating. Either way the key stays ours until it is released, so it never leaks into the app.
+        long now = Environment.TickCount64;
+        bool isRepeat = _consumedKeys.TryGetValue(vk, out var held) && now - held.Tick < StaleKeyMs;
+        if (isRepeat)
+        {
+            _consumedKeys[vk] = (now, held.Repeats);
+            if (!held.Repeats) return true;
+        }
+
+        return TryFireHotkey(vk, now) || isRepeat;
+    }
+
+    private bool TryFireHotkey(uint vk, long now)
+    {
+        if (SuspendedForUiCapture) return false;
         var cfg = _configService.Current;
         if (!cfg.Engine.Enabled) return false;
 
-        uint vk = data.vkCode;
         if (IsModifierVk(vk)) return false;
 
         // O(1) precompiled lookup — zero string parsing on keypress!
@@ -102,9 +134,28 @@ public sealed class HotkeyEngine
             return false;
 
         _log.Info("Hotkey", $"触发快捷键 [{matched.KeyCombo}] -> {matched.Name} (前台: {fgWin.ProcessName})");
+        _consumedKeys[vk] = (now, RepeatsWhileHeld(matched));
         var ruleToRun = matched;
-        Task.Run(() => _executor.ExecuteChainAsync(ruleToRun.Actions, fgWin));
+        bool maskMenu = alt || win;
+        Task.Run(() =>
+        {
+            // With the main key swallowed, the app or shell would see a bare Alt/Win tap and open its menu on release
+            if (maskMenu) ActionExecutor.SendMenuMaskKey();
+            return _executor.ExecuteChainAsync(ruleToRun.Actions, fgWin);
+        });
         return true;
+    }
+
+    /// <summary>Holding the key makes sense for steps and plain keystrokes, not for anything that toggles or launches.</summary>
+    public static bool RepeatsWhileHeld(HotkeyRule rule)
+    {
+        foreach (var step in rule.Actions)
+        {
+            bool stepwise = step.Type is ActionType.SendKeys or ActionType.SystemVolumeUp or ActionType.SystemVolumeDown
+                || (step.Type == ActionType.AdjustWindowOpacity && step.Param1?.TrimStart() is ['+' or '-', ..]);
+            if (!stepwise) return false;
+        }
+        return rule.Actions.Count > 0;
     }
 
     public static HotkeyRule? SelectBestCandidate(IReadOnlyList<HotkeyRule> candidates, string? targetGroupId)

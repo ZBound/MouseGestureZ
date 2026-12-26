@@ -16,6 +16,35 @@ public sealed class AppConfig
     public List<GestureRule> Gestures { get; set; } = new();
     public List<HotkeyRule> Hotkeys { get; set; } = new();
     public List<EdgeTriggerRule> EdgeTriggers { get; set; } = new();
+
+    /// <summary>
+    /// A hand-edited file may contain explicit nulls ("Gestures": null). Fill them in once after loading, so that the
+    /// mouse hook never has to deal with them.
+    /// </summary>
+    public void EnsureComplete()
+    {
+        Engine ??= new();
+        Engine.ActivateExcludeClasses ??= new();
+        Visual ??= new();
+        Taskbar ??= new();
+        Startup ??= new();
+        IgnoreTargets = WithoutNulls(IgnoreTargets);
+        TargetGroups = WithoutNulls(TargetGroups);
+        Gestures = WithoutNulls(Gestures);
+        Hotkeys = WithoutNulls(Hotkeys);
+        EdgeTriggers = WithoutNulls(EdgeTriggers);
+        foreach (var g in TargetGroups) g.Rules = WithoutNulls(g.Rules);
+        foreach (var g in Gestures) g.Actions = WithoutNulls(g.Actions);
+        foreach (var h in Hotkeys) h.Actions = WithoutNulls(h.Actions);
+        foreach (var t in EdgeTriggers) t.Actions = WithoutNulls(t.Actions);
+    }
+
+    private static List<T> WithoutNulls<T>(List<T>? list) where T : class
+    {
+        if (list == null) return new();
+        list.RemoveAll(x => x == null);
+        return list;
+    }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -138,6 +167,30 @@ public sealed class VisualSettings
 
     public bool ShowOsdToast { get; set; } = true;
     public int OsdDurationMs { get; set; } = 1400;
+
+    /// <summary>The preset these settings are still identical to, or null once any value has been customized.</summary>
+    public VisualPreset? MatchingPreset()
+    {
+        foreach (var preset in Enum.GetValues<VisualPreset>())
+        {
+            var p = new VisualSettings();
+            p.ApplyPreset(preset);
+            if (SameColor(TrailColor, p.TrailColor) && TrailOpacity == p.TrailOpacity
+                && Math.Abs(TrailWidth - p.TrailWidth) < 0.01 && TrailStartMovePx == p.TrailStartMovePx
+                && HudPosition == p.HudPosition && HudCursorMargin == p.HudCursorMargin
+                && SameColor(HudBackgroundColor, p.HudBackgroundColor) && HudBackgroundOpacity == p.HudBackgroundOpacity
+                && SameColor(HudForegroundColor, p.HudForegroundColor) && SameColor(HudUnmatchedColor, p.HudUnmatchedColor)
+                && SameColor(HudBorderColor, p.HudBorderColor) && Math.Abs(HudCornerRadius - p.HudCornerRadius) < 0.01
+                && string.Equals(HudFontFamily, p.HudFontFamily, StringComparison.OrdinalIgnoreCase)
+                && Math.Abs(HudFontSize - p.HudFontSize) < 0.01)
+            {
+                return preset;
+            }
+        }
+        return null;
+
+        static bool SameColor(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
 
     public void ApplyPreset(VisualPreset preset)
     {

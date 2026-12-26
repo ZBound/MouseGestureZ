@@ -175,6 +175,7 @@ public static class FluentDialog
             WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
             Owner = owner
         };
+        ThemeManager.UseCrispText(win);
         win.SetResourceReference(Window.BackgroundProperty, "AppBgBrush");
         win.SetResourceReference(Window.FontFamilyProperty, "UiFont");
         try

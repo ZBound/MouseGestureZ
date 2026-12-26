@@ -90,6 +90,10 @@ public partial class GestureRuleDialog : Window
                 _ => ""
             };
         }
+        else if (PatternBox.Text is "LB" or "WU" or "WD")
+        {
+            PatternBox.Text = string.Empty; // left over from a combination trigger, not a stroke
+        }
         UpdateArrowPreview();
     }
 
@@ -243,6 +247,12 @@ public partial class GestureRuleDialog : Window
         if (string.IsNullOrWhiteSpace(pat))
         {
             FluentDialog.ShowAlert(this, "提示", "请录制或输入手势轨迹代码。");
+            return;
+        }
+        if (TriggerItems[Math.Max(0, TriggerKindCombo.SelectedIndex)].Kind == GestureTriggerKind.RightDragDirections
+            && !GestureRecognizer.IsValidDirectionPattern(pat))
+        {
+            FluentDialog.ShowAlert(this, "手势代码无效", "只能使用方向代码：4 向为 L / R / U / D，8 向为 1–4 和 6–9。含有其他字符的手势永远不会触发。");
             return;
         }
         ResultRule.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? pat : NameBox.Text.Trim();

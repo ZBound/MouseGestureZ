@@ -32,7 +32,6 @@ public partial class LogsPage : System.Windows.Controls.UserControl
         _lastCount = lines.Length;
         _lastLine = tail;
 
-        LogList.DisplayMemberPath = null;
         LogList.ItemsSource = lines;
         if (lines.Length > 0) LogList.ScrollIntoView(lines[^1]);
     }

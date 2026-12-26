@@ -1,8 +1,10 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
+using System.Threading;
 using MouseGestureZ.Models;
 
 namespace MouseGestureZ.Services;
@@ -13,10 +15,17 @@ public sealed class ConfigService
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
+        // config.json is meant to be hand-edited: a trailing comma or a comment is not a reason to reject it
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
     };
 
+    private enum ReadResult { Ok, Missing, Corrupt, Unreadable }
+
     private readonly LogService _log;
+    private string? _lastDiskText;
+    private bool _backupBeforeNextSave;
 
     public string ConfigPath { get; }
     public AppConfig Current { get; private set; }
@@ -28,69 +37,170 @@ public sealed class ConfigService
     {
         _log = log;
         ConfigPath = customPath ?? Path.Combine(AppContext.BaseDirectory, "config.json");
-        Current = LoadInternal();
+        Current = LoadAtStartup();
     }
 
-    private AppConfig LoadInternal()
+    private AppConfig LoadAtStartup()
     {
-        LastCorruptBackupPath = null;
-        if (File.Exists(ConfigPath))
-        {
-            try
-            {
-                string json = File.ReadAllText(ConfigPath);
-                var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
-                if (cfg != null)
-                {
-                    _log.Info("Config", $"已加载配置: {ConfigPath}");
-                    return cfg;
-                }
-            }
-            catch (Exception ex)
-            {
-                // Preserve corrupt user config before regenerating defaults so data is never silently lost
-                try
-                {
-                    string backup = $"{ConfigPath}.corrupt.{DateTime.Now:yyyyMMdd-HHmmss}";
-                    File.Copy(ConfigPath, backup, overwrite: true);
-                    LastCorruptBackupPath = backup;
-                    _log.Error("Config", $"配置损坏，已备份至 {backup} 后回退默认配置: {ex.Message}");
-                }
-                catch
-                {
-                    _log.Error("Config", $"读取配置失败，将回退到默认配置: {ex.Message}");
-                }
-            }
-        }
+        var result = TryRead(out var cfg, out string error);
+        if (result == ReadResult.Ok) return cfg!;
 
         var def = DefaultConfigFactory.CreateDefault();
+        if (result == ReadResult.Unreadable)
+        {
+            // The file is there but locked. Run on defaults without touching it, and copy it aside before any later save.
+            _backupBeforeNextSave = true;
+            _log.Error("Config", $"配置文件暂时无法读取，本次先使用默认配置，不会覆盖原文件: {error}");
+            return def;
+        }
+
+        if (result == ReadResult.Corrupt)
+        {
+            // Preserve corrupt user config before regenerating defaults so data is never silently lost
+            if (!TryBackup("corrupt"))
+            {
+                _backupBeforeNextSave = true;
+                _log.Error("Config", $"配置损坏且无法备份，本次先使用默认配置，不会覆盖原文件: {error}");
+                return def;
+            }
+            _log.Error("Config", $"配置损坏，已备份至 {LastCorruptBackupPath} 后回退默认配置: {error}");
+        }
+
         Save(def, notify: false);
         _log.Info("Config", $"已生成默认配置: {ConfigPath}");
         return def;
     }
 
-    public void Reload(bool notify = true)
+    private ReadResult TryRead(out AppConfig? cfg, out string error)
     {
-        Current = LoadInternal();
-        if (notify) ConfigChanged?.Invoke(Current);
-    }
+        cfg = null;
+        error = string.Empty;
+        string json;
+        for (int attempt = 0; ; attempt++)
+        {
+            if (!File.Exists(ConfigPath)) return ReadResult.Missing;
+            try
+            {
+                using var fs = new FileStream(ConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                json = sr.ReadToEnd();
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = ex.Message;
+                if (attempt >= 5) return ReadResult.Unreadable;
+                Thread.Sleep(30);
+            }
+        }
 
-    public void Save(AppConfig? config = null, bool notify = true)
-    {
-        if (config != null) Current = config;
         try
         {
-            string? dir = Path.GetDirectoryName(ConfigPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmpPath = ConfigPath + ".tmp";
-            string json = JsonSerializer.Serialize(Current, JsonOptions);
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, ConfigPath, overwrite: true);
-            if (notify) ConfigChanged?.Invoke(Current);
+            cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+            if (cfg == null)
+            {
+                error = "文件内容为空";
+                return ReadResult.Corrupt;
+            }
+            cfg.EnsureComplete();
+            _lastDiskText = json;
+            _log.Info("Config", $"已加载配置: {ConfigPath}");
+            return ReadResult.Ok;
         }
         catch (Exception ex)
         {
+            error = ex.Message;
+            return ReadResult.Corrupt;
+        }
+    }
+
+    private bool TryBackup(string tag)
+    {
+        try
+        {
+            string backup = $"{ConfigPath}.{tag}.{DateTime.Now:yyyyMMdd-HHmmss}";
+            File.Copy(ConfigPath, backup, overwrite: true);
+            LastCorruptBackupPath = backup;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Re-reads config.json. If the file is broken or locked, the running configuration stays in effect and the file is
+    /// left exactly as it is, so a typo never costs the user their rules.
+    /// </summary>
+    public bool Reload(bool notify = true)
+    {
+        var result = TryRead(out var cfg, out string error);
+        switch (result)
+        {
+            case ReadResult.Ok:
+                Current = cfg!;
+                break;
+            case ReadResult.Missing:
+                Save(DefaultConfigFactory.CreateDefault(), notify: false);
+                _log.Info("Config", $"已生成默认配置: {ConfigPath}");
+                break;
+            default:
+                // Whatever is on disk now is not what we hold: keep a copy before a later save replaces it
+                _backupBeforeNextSave = true;
+                _lastDiskText = null;
+                _log.Error("Config", $"重新加载失败，继续使用当前配置: {error}");
+                return false;
+        }
+        if (notify) ConfigChanged?.Invoke(Current);
+        return true;
+    }
+
+    public bool Save(AppConfig? config = null, bool notify = true)
+    {
+        if (config != null) Current = config;
+        string tmpPath = $"{ConfigPath}.{Environment.ProcessId}.tmp";
+        try
+        {
+            string json = JsonSerializer.Serialize(Current, JsonOptions);
+            // Leaving a text box without editing it also ends up here: do not rewrite the file and reload the daemon for that
+            if (json == _lastDiskText && File.Exists(ConfigPath)) return true;
+
+            string? dir = Path.GetDirectoryName(ConfigPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            if (_backupBeforeNextSave && File.Exists(ConfigPath) && !TryBackup("bak"))
+                throw new IOException("无法备份现有配置文件");
+            _backupBeforeNextSave = false;
+
+            File.WriteAllText(tmpPath, json);
+            ReplaceConfigFile(tmpPath);
+            _lastDiskText = json;
+        }
+        catch (Exception ex)
+        {
+            try { File.Delete(tmpPath); } catch { }
             _log.Error("Config", $"保存配置失败: {ex.Message}");
+            return false;
+        }
+        if (notify) ConfigChanged?.Invoke(Current);
+        return true;
+    }
+
+    private void ReplaceConfigFile(string tmpPath)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmpPath, ConfigPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 5 && ex is (IOException or UnauthorizedAccessException))
+            {
+                // The other process is reading the previous version right now
+                Thread.Sleep(25);
+            }
         }
     }
 
@@ -108,6 +218,7 @@ public sealed class ConfigService
             string json = File.ReadAllText(sourceFile);
             var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
             if (cfg == null) return false;
+            cfg.EnsureComplete();
             Save(cfg, notify: true);
             _log.Info("Config", $"已导入配置: {sourceFile}");
             return true;

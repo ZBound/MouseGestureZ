@@ -209,9 +209,28 @@ public abstract class LayeredOverlayBase : NativeWindow, IDisposable
         }
     }
 
+    /// <summary>Moves the window without redrawing it: the compositor keeps the last presented bitmap.</summary>
+    protected void MoveWindow(int screenX, int screenY)
+    {
+        if (Handle == IntPtr.Zero) return;
+        Win32Api.SetWindowPos(
+            Handle, IntPtr.Zero, screenX, screenY, 0, 0,
+            Win32Api.SWP_NOSIZE | Win32Api.SWP_NOZORDER | Win32Api.SWP_NOACTIVATE);
+    }
+
     protected void EnsureShownNoActivate()
     {
-        if (!_visible && Handle != IntPtr.Zero)
+        if (!_visible) ShowOnTop();
+    }
+
+    public void BringToFront()
+    {
+        if (_visible) ShowOnTop();
+    }
+
+    private void ShowOnTop()
+    {
+        if (Handle != IntPtr.Zero)
         {
             // Re-assert HWND_TOPMOST on show so trail/HUD/OSD stay ABOVE topmost overlays (64Gram viewer, pinned mpv, Snipaste, Task Manager)
             Win32Api.SetWindowPos(
@@ -232,7 +251,7 @@ public abstract class LayeredOverlayBase : NativeWindow, IDisposable
         }
     }
 
-    protected static GraphicsPath CreateRoundedRectPath(RectangleF rect, float radius)
+    internal static GraphicsPath CreateRoundedRectPath(RectangleF rect, float radius)
     {
         var path = new GraphicsPath();
         if (radius <= 0.5f)

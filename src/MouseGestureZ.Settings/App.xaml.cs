@@ -17,9 +17,11 @@ public partial class SettingsApp : System.Windows.Application
     {
         base.OnStartup(e);
 
-        _singleInstance = new Mutex(true, "Local\\MouseGestureZ_Settings_SingleInstance", out bool createdNew);
+        _singleInstance = new Mutex(true, DaemonIpcServer.SettingsMutexName, out bool createdNew);
         if (!createdNew)
         {
+            _singleInstance.Dispose();
+            _singleInstance = null;
             BringExistingInstanceToFront();
             Shutdown();
             return;
@@ -36,6 +38,12 @@ public partial class SettingsApp : System.Windows.Application
         var mainWin = new MainWindow(config, startup, log);
         MainWindow = mainWin;
         mainWin.Show();
+
+        if (config.LastCorruptBackupPath != null)
+        {
+            UI.Dialogs.FluentDialog.ShowAlert(mainWin, "配置文件已损坏",
+                $"config.json 无法读取，已恢复为默认配置。原文件备份在：\n{config.LastCorruptBackupPath}");
+        }
     }
 
     private static void BringExistingInstanceToFront()
@@ -77,8 +85,9 @@ public partial class SettingsApp : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        // Safety net: ensure daemon capture pause is never left engaged if Settings closes abruptly
-        DaemonIpcClient.SendCommand("CAPTURE_END", 150);
+        // Safety net: ensure daemon capture pause is never left engaged if Settings closes abruptly. Not for a second
+        // instance that only brought the first one to the front: that would end a recording in progress there.
+        if (_singleInstance != null) DaemonIpcClient.SendCommand("CAPTURE_END", 150);
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

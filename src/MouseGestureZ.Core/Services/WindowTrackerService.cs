@@ -31,6 +31,10 @@ public sealed class WindowTrackerService : IDisposable
     private static readonly ConcurrentDictionary<uint, (string Path, bool HasGameModule)> ProcessGameModuleCache = new();
     private readonly uint _ownPid = (uint)Environment.ProcessId;
 
+    // Upper bound for a cross-process question asked from inside the mouse hook. Normal answers take 1-10 ms.
+    private const int HookProbeTimeoutMs = 40;
+    private static readonly TimeBoxedProbe SlowProbe = new("MGZ-Probe");
+
     public WindowTrackerService(LogService log)
     {
         _log = log;
@@ -157,10 +161,15 @@ public sealed class WindowTrackerService : IDisposable
     {
         if (hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd)) return false;
 
+        // A window that does not answer must never be joined to other input queues below: AttachThreadInput would make
+        // keyboard and mouse input of the foreground app wait for the hung one.
+        bool responsive = Win32Api.IsWindowResponsive(hwnd, 100);
+
         // 1. Synchronously restore minimized window first (prevents async restore + re-minimize race in mpv)
         if (Win32Api.IsIconic(hwnd))
         {
-            Win32Api.ShowWindow(hwnd, Win32Api.SW_RESTORE);
+            if (responsive) Win32Api.ShowWindow(hwnd, Win32Api.SW_RESTORE);
+            else Win32Api.ShowWindowAsync(hwnd, Win32Api.SW_RESTORE);
         }
 
         // 2. Direct SetForegroundWindow
@@ -169,6 +178,9 @@ public sealed class WindowTrackerService : IDisposable
 
         // 3. Fallback: AttachThreadInput with current foreground thread (NO minimize/restore flicker!)
         IntPtr fg = Win32Api.GetForegroundWindow();
+        if (!responsive || (fg != IntPtr.Zero && !Win32Api.IsWindowResponsive(fg, 100)))
+            return false;
+
         uint fgThread = fg != IntPtr.Zero ? Win32Api.GetWindowThreadProcessId(fg, out _) : 0;
         uint curThread = Win32Api.GetCurrentThreadId();
         uint targetThread = Win32Api.GetWindowThreadProcessId(hwnd, out _);
@@ -448,12 +460,17 @@ public sealed class WindowTrackerService : IDisposable
             return cached.HasGameModule;
         }
 
-        if (ProcessGameModuleCache.Count > 64)
-            ProcessGameModuleCache.Clear();
+        // A module snapshot of a large game can take 100 ms+. If it misses the deadline, this one click is treated as
+        // "not a game" and the finished result is already cached for the next one.
+        return SlowProbe.TryRun(() =>
+        {
+            if (ProcessGameModuleCache.Count > 64)
+                ProcessGameModuleCache.Clear();
 
-        bool detected = QueryProcessHasGameModule(pid, processPath);
-        ProcessGameModuleCache[pid] = (processPath, detected);
-        return detected;
+            bool detected = QueryProcessHasGameModule(pid, processPath);
+            ProcessGameModuleCache[pid] = (processPath, detected);
+            return detected;
+        }, HookProbeTimeoutMs, out bool result) && result;
     }
 
     private static bool QueryProcessHasGameModule(uint pid, string processPath)
@@ -509,39 +526,36 @@ public sealed class WindowTrackerService : IDisposable
         bool isListSurface = win.PointClassName is "SysListView32" or "SysTreeView32" or "DirectUIHWND" or "UIItemsView";
         if (!isListSurface) return false;
 
-        // Fast 20ms liveness ping (WM_NULL + SMTO_ABORTIFHUNG) before COM MSAA hit-test
-        // so a temporarily hung Explorer window never triggers Windows' 300ms LowLevelHooksTimeout!
-        const uint SMTO_ABORTIFHUNG = 0x0002;
-        if (Win32Api.SendMessageTimeout(win.PointHwnd, 0, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 20, out _) == IntPtr.Zero)
+        // MSAA has no timeout of its own: a folder that is still loading, or a sleeping network drive, can hold the call
+        // for hundreds of milliseconds, with the cursor frozen all that time. It also cannot be called reliably from the
+        // hook callback itself (COM rejects outgoing calls there), so it runs on the probe thread with a deadline.
+        IntPtr pointHwnd = win.PointHwnd;
+        return SlowProbe.TryRun(() => HitTestListItem(pt, pointHwnd), HookProbeTimeoutMs, out bool over) && over;
+    }
+
+    private static bool HitTestListItem(Win32Api.POINT pt, IntPtr pointHwnd)
+    {
+        if (!Win32Api.IsWindowResponsive(pointHwnd, 20)) return false;
+        if (Win32Api.AccessibleObjectFromPoint(pt, out object? accObj, out object? childId) != 0 || accObj == null)
             return false;
 
         try
         {
-            if (Win32Api.AccessibleObjectFromPoint(pt, out object? accObj, out object? childId) == 0 && accObj != null)
-            {
-                try
-                {
-                    // IAccessible.get_accRole(varChild) via dynamic COM dispatch
-                    dynamic acc = accObj;
-                    object roleObj = acc.accRole[childId ?? 0];
-                    if (roleObj is int role)
-                    {
-                        // ROLE_SYSTEM_LISTITEM (0x22), ROLE_SYSTEM_OUTLINEITEM (0x24), ROLE_SYSTEM_TEXT (0x2A), ROLE_SYSTEM_GRAPHIC (0x28)
-                        return role is 0x22 or 0x24 or 0x2A or 0x28;
-                    }
-                }
-                finally
-                {
-                    if (Marshal.IsComObject(accObj)) Marshal.ReleaseComObject(accObj);
-                }
-            }
+            if (accObj is not IAccessible acc || acc.get_accRole(childId ?? 0, out object? roleObj) != 0)
+                return false;
+
+            // ROLE_SYSTEM_LISTITEM (0x22), ROLE_SYSTEM_OUTLINEITEM (0x24), ROLE_SYSTEM_TEXT (0x2A), ROLE_SYSTEM_GRAPHIC (0x28)
+            return roleObj is int role && role is 0x22 or 0x24 or 0x2A or 0x28;
         }
-        catch
+        finally
         {
-            // Ignore COM/MSAA timeout; do not block mouse input
+            if (Marshal.IsComObject(accObj)) Marshal.ReleaseComObject(accObj);
         }
-        return false;
     }
+
+    /// <summary>Desktop and taskbar windows: closing, minimizing or fading them acts on the shell itself, not on an app.</summary>
+    public static bool IsShellSurface(string className) =>
+        className is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
 
     public static bool IsOverTaskbar(Win32Api.POINT pt, out bool isEmptyArea)
     {

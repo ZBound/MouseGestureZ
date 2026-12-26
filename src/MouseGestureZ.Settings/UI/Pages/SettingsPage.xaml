@@ -29,8 +29,8 @@
                     <DockPanel Margin="0,0,0,8">
                         <CheckBox x:Name="AdminAutoStartCheck" DockPanel.Dock="Right" Style="{StaticResource FluentToggle}" Checked="OnAutoStartToggled" Unchecked="OnAutoStartToggled"/>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="使用计划任务管理员静默自启" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                            <TextBlock Text="开启后每次开机免 UAC 弹窗直接以管理员权限运行" Style="{StaticResource CaptionText}"/>
+                            <TextBlock Text="以管理员权限自启" FontSize="13" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <TextBlock Text="通过计划任务启动，开机不再弹出 UAC；开启或关闭时需要授权一次" Style="{StaticResource CaptionText}"/>
                         </StackPanel>
                     </DockPanel>
 

@@ -19,7 +19,7 @@ public static class RuleConflictChecker
                 continue;
             if (!string.Equals(existing.TargetGroupId ?? string.Empty, normGroup, StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (string.Equals(existing.Pattern?.Trim(), normPattern, StringComparison.OrdinalIgnoreCase))
+            if (GestureRecognizer.PatternEquals(existing.Pattern, normPattern))
                 return existing;
         }
         return null;

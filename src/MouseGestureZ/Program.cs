@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using MouseGestureZ.Native;
 using MouseGestureZ.Overlays;
 using MouseGestureZ.Services;
 using MouseGestureZ.UI;
@@ -17,7 +18,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         bool waitPrev = Array.Exists(args, a => string.Equals(a, "--wait-prev", StringComparison.OrdinalIgnoreCase));
-        using var singleInstance = new Mutex(true, "Local\\MouseGestureZ_Daemon_SingleInstance", out bool createdNew);
+        using var singleInstance = new Mutex(true, DaemonIpcServer.DaemonMutexName, out bool createdNew);
         if (!createdNew && waitPrev)
         {
             try
@@ -77,6 +78,8 @@ internal sealed class MessageLoopWindow : NativeWindow
     {
         _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
         CreateHandle(new CreateParams());
+        // Without this the broadcast never reaches an elevated daemon, and the tray icon stays gone after Explorer restarts
+        Win32Api.AllowMessageFromLowerIntegrity(Handle, _taskbarCreatedMsg);
     }
 
     protected override void WndProc(ref Message m)
@@ -98,8 +101,12 @@ internal sealed class DaemonApplicationContext : ApplicationContext
     private readonly GestureEngine _gestureEngine;
     private readonly HotkeyEngine _hotkeyEngine;
     private readonly LowLevelHookService _hooks;
+    private readonly InputThread? _input;
+    private readonly Win32Api.WinEventDelegate _desktopSwitchDelegate;
+    private readonly System.Windows.Forms.Timer _captureWatch;
+    private IntPtr _desktopSwitchHook;
     private readonly GdiTrailOverlay _trailOverlay;
-    private readonly GdiHudOverlay _hudOverlay;
+    private readonly HudThread _hud;
     private readonly GdiOsdToast _osdToast;
     private readonly TrayIconManager _tray;
     private readonly DaemonIpcServer _ipc;
@@ -111,7 +118,11 @@ internal sealed class DaemonApplicationContext : ApplicationContext
 
         _log = new LogService();
         Application.ThreadException += (_, e) => _log.Error("Daemon", $"未捕获线程异常: {e.Exception}");
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => _log.Error("Daemon", $"未捕获域异常: {e.ExceptionObject}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            _log.Error("Daemon", $"未捕获域异常: {e.ExceptionObject}");
+            _log.Flush();
+        };
 
         _config = new ConfigService(_log);
 
@@ -123,19 +134,16 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         _hotkeyEngine = new HotkeyEngine(_config, _executor, _log);
 
         _trailOverlay = new GdiTrailOverlay();
-        _hudOverlay = new GdiHudOverlay();
+        _hud = new HudThread(() => _config.Current.Visual, _log);
         _osdToast = new GdiOsdToast();
 
-        _gestureEngine.TrailStarted += (sx, sy, cx, cy) =>
-            _trailOverlay.BeginTrail(sx, sy, cx, cy, _config.Current.Visual);
-        _gestureEngine.TrailPointsBatchAdded += pts =>
-            _trailOverlay.AddPointsBatch(pts);
-        _gestureEngine.TrailCleared += () =>
-            _trailOverlay.ClearAndHide();
-        _gestureEngine.HudUpdated += (x, y, arrows, label, matched) =>
-            _hudOverlay.UpdateHud(x, y, arrows, label, matched, _config.Current.Visual);
-        _gestureEngine.HudHidden += () =>
-            _hudOverlay.HideHud();
+        // The engine raises these on the input thread. The trail and toasts are drawn on the UI thread, the HUD on its own
+        var trail = new TrailPresenter(_trailOverlay, () => _config.Current.Visual, InvokeOnLoop, _hud.BringToFront);
+        _gestureEngine.TrailStarted += trail.BeginTrail;
+        _gestureEngine.TrailPointsBatchAdded += trail.AddPoints;
+        _gestureEngine.TrailCleared += trail.ClearTrail;
+        _gestureEngine.HudUpdated += _hud.Show;
+        _gestureEngine.HudHidden += _hud.Hide;
         _executor.OsdToastRequested += msg =>
             InvokeOnLoop(() => _osdToast.ShowToast(msg, _config.Current.Visual.OsdDurationMs));
 
@@ -159,25 +167,58 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         _ipc = new DaemonIpcServer(HandleIpcCommand);
         _ipc.Start();
 
+        _captureWatch = new System.Windows.Forms.Timer { Interval = 2000 };
+        _captureWatch.Tick += (_, _) => EndCaptureIfSettingsIsGone();
+
         // Install hooks LAST -> zero startup mouse stutter
         _hooks = new LowLevelHookService(_log)
         {
             OnMouseEvent = _gestureEngine.HandleMouseMessage,
             OnKeyboardEvent = _hotkeyEngine.HandleKeyboardMessage
         };
-        _hooks.Start();
+        _desktopSwitchDelegate = OnDesktopSwitch;
+        _input = new InputThread(StartInput, StopInput, _log);
+        _input.Start();
 
         _log.Info("Daemon", $"MouseGestureZ 后台守护进程已启动（纯 Win32/GDI+，管理员: {StartupService.IsRunningAsAdministrator()}）");
+    }
+
+    private void StartInput()
+    {
+        // UAC prompts and the lock screen live on another desktop: button and key releases made there never reach the hooks
+        _desktopSwitchHook = Win32Api.SetWinEventHook(
+            Win32Api.EVENT_SYSTEM_DESKTOPSWITCH, Win32Api.EVENT_SYSTEM_DESKTOPSWITCH,
+            IntPtr.Zero, _desktopSwitchDelegate, 0, 0, Win32Api.WINEVENT_OUTOFCONTEXT);
+        _hooks.Start();
+    }
+
+    private void StopInput()
+    {
+        if (_desktopSwitchHook != IntPtr.Zero) Win32Api.UnhookWinEvent(_desktopSwitchHook);
+        _hooks.Dispose();
+        _gestureEngine.Dispose();
+    }
+
+    private void OnDesktopSwitch(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        ResetInputState();
+        _hooks.Reinstall();
+    }
+
+    private void ResetInputState()
+    {
+        _gestureEngine.ResetState();
+        _hotkeyEngine.ResetState();
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume)
         {
-            InvokeOnLoop(() =>
+            _input?.Post(() =>
             {
                 _log.Info("Daemon", "系统休眠唤醒，重置状态并重挂低级钩子");
-                _gestureEngine.ResetState();
+                ResetInputState();
                 _hooks.Reinstall();
             });
         }
@@ -187,9 +228,9 @@ internal sealed class DaemonApplicationContext : ApplicationContext
     {
         if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLock)
         {
-            InvokeOnLoop(() =>
+            _input?.Post(() =>
             {
-                _gestureEngine.ResetState();
+                ResetInputState();
                 if (e.Reason == SessionSwitchReason.SessionUnlock)
                 {
                     _log.Info("Daemon", "桌面解锁，重挂低级钩子");
@@ -211,10 +252,12 @@ internal sealed class DaemonApplicationContext : ApplicationContext
                 case "CAPTURE_START":
                     _gestureEngine.SuspendedForUiCapture = true;
                     _hotkeyEngine.SuspendedForUiCapture = true;
+                    _captureWatch.Start();
                     break;
                 case "CAPTURE_END":
                     _gestureEngine.SuspendedForUiCapture = false;
                     _hotkeyEngine.SuspendedForUiCapture = false;
+                    if (!_gestureEngine.SuspendedForUiCapture) _captureWatch.Stop();
                     break;
                 case "SHUTDOWN":
                     ExitThread();
@@ -223,11 +266,22 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         });
     }
 
+    /// <summary>If Settings dies with a dialog open, its CAPTURE_END never arrives and gestures would stay off for good.</summary>
+    private void EndCaptureIfSettingsIsGone()
+    {
+        if (DaemonIpcServer.IsInstanceRunning(DaemonIpcServer.SettingsMutexName)) return;
+        _captureWatch.Stop();
+        _gestureEngine.ForceEndUiCapture();
+        _hotkeyEngine.ForceEndUiCapture();
+        _log.Warn("Daemon", "设置程序已异常退出，自动恢复手势与热键");
+    }
+
     private void ReloadConfig(bool showToast)
     {
-        _config.Reload();
+        bool ok = _config.Reload();
         _tray.UpdateState(_config.Current.Engine.Enabled);
-        if (showToast) _osdToast.ShowToast("配置已重新加载", 1200);
+        if (!ok) _osdToast.ShowToast("config.json 有错误，已继续使用原来的配置", 3000);
+        else if (showToast) _osdToast.ShowToast("配置已重新加载", 1200);
     }
 
     private void ToggleGlobalEnabled()
@@ -242,8 +296,13 @@ internal sealed class DaemonApplicationContext : ApplicationContext
     private void InvokeOnLoop(Action action)
     {
         if (_uiInvoker.IsDisposed || !_uiInvoker.IsHandleCreated) return;
-        if (_uiInvoker.InvokeRequired) _uiInvoker.BeginInvoke(action);
-        else action();
+        if (!_uiInvoker.InvokeRequired)
+        {
+            action();
+            return;
+        }
+        try { _uiInvoker.BeginInvoke(action); }
+        catch (InvalidOperationException) { } // shutting down
     }
 
     protected override void ExitThreadCore()
@@ -252,14 +311,16 @@ internal sealed class DaemonApplicationContext : ApplicationContext
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _shellMsgWin.DestroyHandle();
         _ipc.Dispose();
-        _hooks.Dispose();
-        _gestureEngine.Dispose();
+        _input?.Dispose(); // removes the hooks first, so input is free again whatever follows
+        _captureWatch.Dispose();
+        _executor.ResumeSuspendedProcesses();
         _windowTracker.Dispose();
         _tray.Dispose();
         _trailOverlay.Dispose();
-        _hudOverlay.Dispose();
+        _hud.Dispose();
         _osdToast.Dispose();
         _uiInvoker.Dispose();
+        _log.Flush();
         base.ExitThreadCore();
     }
 }

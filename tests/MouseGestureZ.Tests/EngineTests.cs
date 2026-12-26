@@ -295,7 +295,7 @@ public class EngineTests
             var executed = new List<ActionType>();
             string lastHud = "";
             engine.ExecuteActionsOverride = (steps, _) => executed.Add(steps[0].Type);
-            engine.HudUpdated += (_, _, arrows, name, _) => lastHud = $"{arrows}|{name}";
+            engine.HudUpdated += (_, _, arrows, name, _, _) => lastHud = $"{arrows}|{name}";
 
             var pt = new Win32Api.MSLLHOOKSTRUCT { pt = new Win32Api.POINT { X = 400, Y = 400 } };
             Assert.True(engine.HandleMouseMessage(Win32Api.WM_RBUTTONDOWN, pt));

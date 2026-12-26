@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using MouseGestureZ.Models;
@@ -15,6 +16,7 @@ public partial class SettingsPage : System.Windows.Controls.UserControl
     private readonly StartupService _startupService;
     private readonly Action _onConfigReloaded;
     private bool _loading;
+    private bool _autoStartBusy;
 
     public SettingsPage(ConfigService configService, StartupService startupService, Action onConfigReloaded)
     {
@@ -32,29 +34,76 @@ public partial class SettingsPage : System.Windows.Controls.UserControl
         PrivilegeStatusText.Text = isAdmin ? "当前权限：管理员（已完整解锁所有提权窗口）" : "当前权限：标准用户（管理员窗口下将被 UIPI 拦截）";
         RestartAdminBtn.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
 
-        AutoStartCheck.IsChecked = _startupService.IsAutoStartEnabled();
-        AdminAutoStartCheck.IsChecked = _configService.Current.Startup.RunAsAdminOnStartup;
-
         ConfigPathText.Text = $"配置文件路径：{_configService.ConfigPath}";
-        EnvInfoText.Text = $"MouseGestureZ v2.0 (.NET 8 WPF 轻量框架依赖版)\nOS: {Environment.OSVersion}\nRuntime: .NET {Environment.Version}";
+        EnvInfoText.Text = $"MouseGestureZ v{typeof(SettingsPage).Assembly.GetName().Version?.ToString(3)}（.NET 8 框架依赖版）\nOS: {Environment.OSVersion}\nRuntime: .NET {Environment.Version}";
+        _loading = false;
+        _ = RefreshAutoStartAsync();
+    }
+
+    /// <summary>Asks Windows for the real state. That starts schtasks.exe, so it must not hold up the window.</summary>
+    private async Task RefreshAutoStartAsync()
+    {
+        if (_autoStartBusy) return;
+        _autoStartBusy = true;
+        try
+        {
+            var (enabled, elevated) = await Task.Run(_startupService.GetAutoStartState);
+            ShowAutoStart(enabled, elevated);
+        }
+        finally
+        {
+            _autoStartBusy = false;
+        }
+    }
+
+    private void ShowAutoStart(bool enabled, bool elevated)
+    {
+        _loading = true;
+        AutoStartCheck.IsChecked = enabled;
+        AdminAutoStartCheck.IsChecked = enabled && elevated;
+        AutoStartCheck.IsEnabled = AdminAutoStartCheck.IsEnabled = true;
         _loading = false;
     }
 
-    private void OnAutoStartToggled(object sender, RoutedEventArgs e)
+    private async void OnAutoStartToggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        bool enable = AutoStartCheck.IsChecked == true;
-        bool runAsAdmin = AdminAutoStartCheck.IsChecked == true;
-        _configService.Current.Startup.RunAsAdminOnStartup = runAsAdmin;
-        _configService.Save(notify: false);
+        // The main switch never asks for more than the user already has: from a standard process it sets up ordinary
+        // auto-start. Only the administrator switch brings up a UAC prompt.
+        bool viaAdminSwitch = sender == AdminAutoStartCheck;
+        bool admin = viaAdminSwitch
+            ? AdminAutoStartCheck.IsChecked == true
+            : StartupService.IsRunningAsAdministrator() && _configService.Current.Startup.RunAsAdminOnStartup;
+        bool enable = viaAdminSwitch ? admin || AutoStartCheck.IsChecked == true : AutoStartCheck.IsChecked == true;
 
-        var (ok, msg) = _startupService.SetAutoStart(enable, runAsAdmin);
-        StartupMsgText.Text = msg;
-        if (!ok)
+        _autoStartBusy = true;
+        AutoStartCheck.IsEnabled = AdminAutoStartCheck.IsEnabled = false;
+        StartupMsgText.Text = "正在更新自启设置…";
+        try
         {
-            _loading = true;
-            AutoStartCheck.IsChecked = _startupService.IsAutoStartEnabled();
-            _loading = false;
+            var (ok, msg, enabledNow, elevatedNow) = await Task.Run(() =>
+            {
+                var (success, message) = _startupService.SetAutoStart(enable, admin);
+                var state = _startupService.GetAutoStartState();
+                return (success, message, state.Enabled, state.Elevated);
+            });
+
+            if (ok && enable)
+            {
+                _configService.Current.Startup.RunAsAdminOnStartup = admin;
+                _configService.Save(notify: false);
+            }
+            StartupMsgText.Text = msg;
+            ShowAutoStart(enabledNow, elevatedNow);
+        }
+        catch (Exception ex)
+        {
+            StartupMsgText.Text = $"更新自启设置失败：{ex.Message}";
+            ShowAutoStart(AutoStartCheck.IsChecked == true, AdminAutoStartCheck.IsChecked == true);
+        }
+        finally
+        {
+            _autoStartBusy = false;
         }
     }
 
@@ -77,7 +126,12 @@ public partial class SettingsPage : System.Windows.Controls.UserControl
 
     private void OnReload(object sender, RoutedEventArgs e)
     {
-        _configService.Reload();
+        if (!_configService.Reload())
+        {
+            FluentDialog.ShowAlert(Window.GetWindow(this), "配置文件有错误",
+                "config.json 无法读取，已继续使用当前配置，文件没有被改动。\n请检查最近手动修改的位置，具体原因见“运行日志”。");
+            return;
+        }
         _onConfigReloaded();
         StartupMsgText.Text = "已重新加载配置文件";
     }

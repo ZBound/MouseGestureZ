@@ -3,21 +3,28 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using MouseGestureZ.Models;
 using MouseGestureZ.Native;
 
 namespace MouseGestureZ.Services;
 
+/// <summary>
+/// Gesture state machine. All of it (hook callbacks, both timers, ResetState, Dispose) runs on the one thread that owns
+/// the low-level hooks. Its events are raised on that thread too, so subscribers must hand real work to another thread:
+/// while a handler runs, the cursor stands still for the whole system.
+/// </summary>
 public sealed class GestureEngine : IDisposable
 {
+
     private readonly ConfigService _configService;
     private readonly WindowTrackerService _windowTracker;
     private readonly ActionExecutor _executor;
     private readonly LogService _log;
     private readonly GestureRecognizer _recognizer = new();
-    private readonly System.Windows.Forms.Timer _recogTimer;
-    private readonly System.Windows.Forms.Timer _trailTimer;
+    // Dedicated 10ms (matches original MouseGestureZ TrailInterval=10) trail flush timer
+    private const int TrailIntervalMs = 10;
+    private readonly ThreadTimer _recogTimer;
+    private readonly ThreadTimer _trailTimer;
     private readonly List<Win32Api.POINT> _pendingTrailPts = new(64);
 
     private bool _isRightGestureActive;
@@ -28,7 +35,11 @@ public sealed class GestureEngine : IDisposable
     private WindowSnapshot? _targetWindow;
     private TargetGroup? _targetGroup;
     private Win32Api.POINT _lastPoint;
+    private long _sessionStartTick;
     private int _uiCaptureDepth;
+
+    // The stroke the HUD currently shows; there is nothing to report until it gains a direction
+    private string _hudSequence = string.Empty;
 
     public bool SuspendedForUiCapture
     {
@@ -48,10 +59,22 @@ public sealed class GestureEngine : IDisposable
     public Action<IReadOnlyList<ActionStep>, WindowSnapshot>? ExecuteActionsOverride { get; set; }
     public bool SkipLiveEnvironmentChecks { get; set; }
 
+    /// <summary>
+    /// The right button is held but has not left the dead zone. After this long the button-up was most likely never
+    /// reported to us (UAC prompt, elevated window). Without a limit the next left click would count as "right + left".
+    /// </summary>
+    public int MaxIdleHoldMs { get; set; } = 10_000;
+
+    /// <summary>Ends a capture whose owner is gone (Settings crashed while a dialog was open).</summary>
+    public void ForceEndUiCapture() => Interlocked.Exchange(ref _uiCaptureDepth, 0);
+
     public event Action<int, int, int, int>? TrailStarted;
     public event Action<IReadOnlyList<Win32Api.POINT>>? TrailPointsBatchAdded;
     public event Action? TrailCleared;
-    public event Action<int, int, string, string, bool>? HudUpdated;
+
+    /// <summary>New HUD content: x, y, arrows, rule name, matched, and whether it follows the cursor from here on.</summary>
+    public event Action<int, int, string, string, bool, bool>? HudUpdated;
+
     public event Action? HudHidden;
 
     public GestureEngine(
@@ -65,20 +88,9 @@ public sealed class GestureEngine : IDisposable
         _executor = executor;
         _log = log;
 
-        _recogTimer = new System.Windows.Forms.Timer
-        {
-            Interval = Math.Max(5, _configService.Current.Engine.IntervalMs)
-        };
-        _recogTimer.Tick += OnRecognitionTick;
-
-        // Dedicated 10ms (~100Hz, matches original MouseGestureZ TrailInterval=10) trail flush timer
-        _trailTimer = new System.Windows.Forms.Timer { Interval = 10 };
-        _trailTimer.Tick += OnTrailTick;
-
-        _configService.ConfigChanged += cfg =>
-        {
-            _recogTimer.Interval = Math.Max(5, cfg.Engine.IntervalMs);
-        };
+        void OnTimerError(Exception ex) => _log.Error("Gesture", $"手势计时器异常: {ex}");
+        _recogTimer = new ThreadTimer(OnRecognitionTick, OnTimerError);
+        _trailTimer = new ThreadTimer(OnTrailTick, OnTimerError);
     }
 
     public bool HandleMouseMessage(int msg, Win32Api.MSLLHOOKSTRUCT data)
@@ -150,7 +162,9 @@ public sealed class GestureEngine : IDisposable
         _swallowNextLeftUp = false;
         _pendingRockerRule = null;
         _pendingTrailPts.Clear();
+        _hudSequence = string.Empty;
         _lastPoint = pt;
+        _sessionStartTick = Environment.TickCount64;
 
         double dpiScale = SkipLiveEnvironmentChecks ? 1.0 : Win32Api.GetDpiAtPoint(pt) / 96.0;
         _recognizer.Begin(pt.X, pt.Y, Environment.TickCount64, cfg.Engine, dpiScale);
@@ -168,13 +182,12 @@ public sealed class GestureEngine : IDisposable
             }
         }
 
-        _recogTimer.Interval = Math.Max(5, cfg.Engine.IntervalMs);
-        _recogTimer.Start();
-        _trailTimer.Start();
+        _recogTimer.Start(Math.Max(5, cfg.Engine.IntervalMs));
+        _trailTimer.Start(TrailIntervalMs);
         return true;
     }
 
-    private void OnTrailTick(object? sender, EventArgs e)
+    private void OnTrailTick()
     {
         if (!_isRightGestureActive || _pendingRockerRule != null || _executedInCurrentSession)
         {
@@ -189,7 +202,7 @@ public sealed class GestureEngine : IDisposable
         }
     }
 
-    private void OnRecognitionTick(object? sender, EventArgs e)
+    private void OnRecognitionTick()
     {
         if (!_isRightGestureActive)
         {
@@ -198,14 +211,25 @@ public sealed class GestureEngine : IDisposable
             return;
         }
 
+        if (!_recognizer.HasMovedPastTrailStart && !_executedInCurrentSession && _pendingRockerRule == null
+            && Environment.TickCount64 - _sessionStartTick > MaxIdleHoldMs)
+        {
+            _log.Info("Gesture", "右键长时间按住未移动，已结束本次手势");
+            ResetState();
+            return;
+        }
+
         if (!Win32Api.GetCursorPos(out var pt)) pt = _lastPoint;
-        ProcessRecognitionStep(pt);
+        ProcessRecognitionStep(pt, buttonReleased: false);
     }
 
-    private void ProcessRecognitionStep(Win32Api.POINT pt)
+    private void ProcessRecognitionStep(Win32Api.POINT pt, bool buttonReleased)
     {
         var cfg = _configService.Current;
-        var res = _recognizer.Update(pt.X, pt.Y, Environment.TickCount64, cfg.Engine, cfg.Visual.TrailStartMovePx, _executedInCurrentSession);
+        // Once the button is up the stroke is complete and can no longer time out. Turning it into a native right-drag at
+        // this point would press the right button again with no release left to follow, and run the gesture as well.
+        bool timeoutDisabled = _executedInCurrentSession || buttonReleased;
+        var res = _recognizer.Update(pt.X, pt.Y, Environment.TickCount64, cfg.Engine, cfg.Visual.TrailStartMovePx, timeoutDisabled);
 
         if (res.TrailShouldStart && cfg.Visual.ShowTrail && !_executedInCurrentSession && _pendingRockerRule == null)
         {
@@ -223,10 +247,10 @@ public sealed class GestureEngine : IDisposable
 
             if (cfg.Engine.TimeoutAction == TimeoutBehavior.NativeRightDrag)
             {
-                int sx = _recognizer.StartX, sy = _recognizer.StartY;
-                int nx = pt.X, ny = pt.Y;
                 _log.Info("Gesture", "手势停顿超时，自动转为原生右键拖拽");
-                Task.Run(() => ActionExecutor.EmulateNativeRightDownAndMove(sx, sy, nx, ny));
+                // Synchronous: we are in a timer tick on the hook thread, so the real button-up cannot overtake this press
+                if (!SkipLiveEnvironmentChecks)
+                    ActionExecutor.EmulateNativeRightDownAndMove(_recognizer.StartX, _recognizer.StartY);
             }
             else
             {
@@ -255,7 +279,7 @@ public sealed class GestureEngine : IDisposable
         TrailCleared?.Invoke();
 
         if (cfg.Visual.ShowHud)
-            HudUpdated?.Invoke(pt.X, pt.Y, "右+左键", rule.Name, true);
+            HudUpdated?.Invoke(pt.X, pt.Y, "右+左键", rule.Name, true, false);
 
         if (cfg.Engine.RockerLeftTrigger == RockerTriggerMode.OnLeftDown)
         {
@@ -330,7 +354,7 @@ public sealed class GestureEngine : IDisposable
 
         if (!wasTimedOut && !_executedInCurrentSession)
         {
-            ProcessRecognitionStep(pt);
+            ProcessRecognitionStep(pt, buttonReleased: true);
         }
 
         _isRightGestureActive = false;
@@ -391,9 +415,9 @@ public sealed class GestureEngine : IDisposable
                 TrailCleared?.Invoke();
                 var win = _targetWindow ?? WindowTrackerService.CaptureForeground();
                 if (cfg.Visual.ShowHud)
-                    HudUpdated?.Invoke(data.pt.X, data.pt.Y, GestureRecognizer.FormatSequenceArrows(pat, kind), rule.Name, true);
+                    HudUpdated?.Invoke(data.pt.X, data.pt.Y, GestureRecognizer.FormatSequenceArrows(pat, kind), rule.Name, true, false);
                 _log.Info("Gesture", $"触发滚轮组合手势 [{pat}] -> {rule.Name}");
-                Task.Run(() => _executor.ExecuteChainAsync(rule.Actions, win));
+                DispatchActions(rule.Actions, win);
                 return true;
             }
             return false;
@@ -451,14 +475,14 @@ public sealed class GestureEngine : IDisposable
 
     private void UpdateHudForCurrentSequence(int x, int y)
     {
-        var cfg = _configService.Current;
         string seq = _recognizer.Sequence;
         if (string.IsNullOrEmpty(seq)) return;
 
-        var rule = FindGestureRule(cfg, GestureTriggerKind.RightDragDirections, seq, _targetGroup?.Id);
-        string arrows = GestureRecognizer.FormatSequenceArrows(seq);
-        string label = rule != null ? rule.Name : string.Empty;
-        HudUpdated?.Invoke(x, y, arrows, label, rule != null);
+        if (string.Equals(seq, _hudSequence, StringComparison.Ordinal)) return;
+
+        _hudSequence = seq;
+        var rule = FindGestureRule(_configService.Current, GestureTriggerKind.RightDragDirections, seq, _targetGroup?.Id);
+        HudUpdated?.Invoke(x, y, GestureRecognizer.FormatSequenceArrows(seq), rule?.Name ?? string.Empty, rule != null, true);
     }
 
     public static GestureRule? FindGestureRule(AppConfig cfg, GestureTriggerKind kind, string pattern, string? targetGroupId)
@@ -469,7 +493,7 @@ public sealed class GestureEngine : IDisposable
                 g.Enabled
                 && g.TriggerKind == kind
                 && string.Equals(g.TargetGroupId, targetGroupId, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(g.Pattern, pattern, StringComparison.OrdinalIgnoreCase));
+                && GestureRecognizer.PatternEquals(g.Pattern, pattern));
             if (specific != null) return specific;
         }
 
@@ -477,7 +501,7 @@ public sealed class GestureEngine : IDisposable
             g.Enabled
             && g.TriggerKind == kind
             && string.IsNullOrEmpty(g.TargetGroupId)
-            && string.Equals(g.Pattern, pattern, StringComparison.OrdinalIgnoreCase));
+            && GestureRecognizer.PatternEquals(g.Pattern, pattern));
     }
 
     /// <summary>Resets any in-flight gesture state (e.g., on screen lock, sleep resume, or UAC transition).</summary>
@@ -490,15 +514,14 @@ public sealed class GestureEngine : IDisposable
         _executedInCurrentSession = false;
         _swallowNextLeftUp = false;
         _pendingRockerRule = null;
+        _hudSequence = string.Empty;
         TrailCleared?.Invoke();
         HudHidden?.Invoke();
     }
 
     public void Dispose()
     {
-        _recogTimer.Stop();
         _recogTimer.Dispose();
-        _trailTimer.Stop();
         _trailTimer.Dispose();
     }
 }

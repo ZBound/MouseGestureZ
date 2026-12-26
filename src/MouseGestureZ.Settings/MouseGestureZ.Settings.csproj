@@ -12,7 +12,6 @@
     <ApplicationIcon>..\Assets\app.ico</ApplicationIcon>
     <AssemblyName>MouseGestureZ.Settings</AssemblyName>
     <RootNamespace>MouseGestureZ</RootNamespace>
-    <Version>2.1.0</Version>
     <Product>MouseGestureZ Settings</Product>
     <SupportedOSPlatformVersion>7.0</SupportedOSPlatformVersion>
     <RollForward>Minor</RollForward>

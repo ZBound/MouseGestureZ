@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -54,20 +55,32 @@ internal static class PillPainter
         uint charSet, uint outPrecision, uint clipPrecision, uint quality, uint pitchAndFamily, string faceName);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int DrawTextW(IntPtr hdc, string text, int length, ref RECT rect, uint format);
 
+    private readonly record struct RefBaselineKey(string FontName, int FontPxRounded, bool Bold, uint Quality, bool LightText);
+    private static readonly ConcurrentDictionary<RefBaselineKey, (int Top, int Bottom)> RefBaselineCache = new();
+
     public static Bitmap Render(string text, in PillStyle style)
     {
+        int fontPxInt = Math.Max(1, (int)MathF.Round(style.FontPx));
+        uint quality = style.Back.A >= MinOpacityForClearType ? (uint)DEFAULT_QUALITY : (uint)ANTIALIASED_QUALITY;
         IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
         IntPtr font = CreateFontW(
-            -Math.Max(1, (int)MathF.Round(style.FontPx)), 0, 0, 0, style.Bold ? 700 : 400, 0, 0, 0,
-            charSet: 1, 0, 0, style.Back.A >= MinOpacityForClearType ? DEFAULT_QUALITY : (uint)ANTIALIASED_QUALITY, 0, style.FontName);
+            -fontPxInt, 0, 0, 0, style.Bold ? 700 : 400, 0, 0, 0,
+            charSet: 1, 0, 0, quality, 0, style.FontName);
         IntPtr oldFont = SelectObject(dc, font);
         try
         {
             // White on black for light text and the reverse for dark text: the rasterizer adjusts stroke weight to both
             bool lightText = Luminance(style.Text) >= Luminance(style.Back);
 
-            // Typical glyphs fix the height of the baseline, so the text does not hop when its content changes
-            using var reference = TextMask.Draw(dc, "永国静", style.FontPx, int.MaxValue, lightText);
+            // Typical glyphs fix the height of the baseline, cached per font configuration so only one DIB is needed per HUD draw
+            var refKey = new RefBaselineKey(style.FontName, fontPxInt, style.Bold, quality, lightText);
+            if (!RefBaselineCache.TryGetValue(refKey, out var refInk))
+            {
+                using var reference = TextMask.Draw(dc, "永国静", style.FontPx, int.MaxValue, lightText);
+                refInk = (reference.Ink.Top, reference.Ink.Bottom);
+                if (RefBaselineCache.Count > 32) RefBaselineCache.Clear();
+                RefBaselineCache[refKey] = refInk;
+            }
             using var mask = TextMask.Draw(dc, text, style.FontPx, style.MaxTextWidth, lightText);
 
             // Padding is measured from the text cell. GDI+ used to add a third of an em around it; keep the pill that size
@@ -76,9 +89,9 @@ internal static class PillPainter
 
             // One more pixel where it is needed to make both margins exactly equal
             if (((width - 1 - mask.Ink.Left - mask.Ink.Right) & 1) != 0) width++;
-            if (((height - 1 - reference.Ink.Top - reference.Ink.Bottom) & 1) != 0) height++;
+            if (((height - 1 - refInk.Top - refInk.Bottom) & 1) != 0) height++;
             int left = (width - 1 - mask.Ink.Left - mask.Ink.Right) / 2;
-            int top = (height - 1 - reference.Ink.Top - reference.Ink.Bottom) / 2;
+            int top = (height - 1 - refInk.Top - refInk.Bottom) / 2;
 
             var bmp = DrawBackground(width, height, style);
             Blend(bmp, mask, left, top, style.Text);

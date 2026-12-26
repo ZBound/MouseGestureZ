@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using MouseGestureZ.Models;
 using MouseGestureZ.Native;
 
@@ -21,19 +23,25 @@ public sealed record WindowSnapshot(
 
 public sealed class WindowTrackerService : IDisposable
 {
+    private sealed record SavedWindowState(Win32Api.RECT NormalRect, bool WasMaximized);
+
     private readonly LogService _log;
     private readonly object _lock = new();
     private readonly List<IntPtr> _history = new();
     private readonly Win32Api.WinEventDelegate _eventDelegate;
     private IntPtr _hookHandle;
     private IntPtr _lastForeground;
+    private static readonly object WindowOpLock = new();
+    private static readonly ConcurrentDictionary<IntPtr, SavedWindowState> SavedPlacements = new();
     private static readonly ConcurrentDictionary<string, Regex?> RegexCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<uint, (string Path, bool HasGameModule)> ProcessGameModuleCache = new();
     private readonly uint _ownPid = (uint)Environment.ProcessId;
 
     // Upper bound for a cross-process question asked from inside the mouse hook. Normal answers take 1-10 ms.
+    // Separate probes so a stalled Explorer network folder never blocks fullscreen game detection.
     private const int HookProbeTimeoutMs = 40;
-    private static readonly TimeBoxedProbe SlowProbe = new("MGZ-Probe");
+    private static readonly TimeBoxedProbe ExplorerHitTestProbe = new("MGZ-Probe-MSAA");
+    private static readonly TimeBoxedProbe GameModuleProbe = new("MGZ-Probe-Game");
 
     public WindowTrackerService(LogService log)
     {
@@ -120,9 +128,150 @@ public sealed class WindowTrackerService : IDisposable
     }
 
     /// <summary>
+    /// Detects the Win32/mpv (--no-title-bar) minimize/restore collapse anomaly where a normal window
+    /// shrinks to SM_CXMIN x SM_CYMIN (e.g. 236x64 at 175% DPI) near the top-left corner.
+    /// </summary>
+    public static bool IsCollapsedRestoreRect(Win32Api.RECT current, Win32Api.RECT savedNormal)
+    {
+        if (savedNormal.Width < 300 || savedNormal.Height < 180)
+            return false;
+        if (current.Width <= 0 || current.Height <= 0)
+            return true;
+
+        bool tinyDimensions = current.Width <= 360 && current.Height <= 160;
+        bool drasticallyShrunk = current.Width < savedNormal.Width * 0.45 && current.Height < savedNormal.Height * 0.45;
+        return tinyDimensions && drasticallyShrunk;
+    }
+
+    private static void SaveValidPlacement(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd) || Win32Api.IsIconic(hwnd))
+            return;
+
+        var wp = new Win32Api.WINDOWPLACEMENT { length = Marshal.SizeOf<Win32Api.WINDOWPLACEMENT>() };
+        if (!Win32Api.GetWindowPlacement(hwnd, ref wp))
+            return;
+
+        var normal = wp.rcNormalPosition;
+        if (normal.Width >= 300 && normal.Height >= 180)
+        {
+            if (SavedPlacements.Count > 64)
+            {
+                foreach (var key in SavedPlacements.Keys)
+                {
+                    if (!Win32Api.IsWindow(key))
+                        SavedPlacements.TryRemove(key, out _);
+                }
+            }
+            SavedPlacements[hwnd] = new SavedWindowState(normal, Win32Api.IsZoomed(hwnd));
+        }
+    }
+
+    private void RecordWindowInHistory(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsActivationTarget(hwnd)) return;
+        lock (_lock)
+        {
+            _history.RemoveAll(h => h == hwnd || !Win32Api.IsWindow(h));
+            _history.Add(hwnd);
+            if (_history.Count > 50) _history.RemoveAt(0);
+        }
+    }
+
+    /// <summary>
+    /// Minimizes a window cleanly while snapshotting its valid normal placement.
+    /// Serialized with ActivateWindowSafely so right-down activation and minimize gestures never collide
+    /// (which previously left mpv trapped at top-left 236x64), and guarded against hung windows.
+    /// </summary>
+    public void MinimizeWindowSafely(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd)) return;
+
+        lock (WindowOpLock)
+        {
+            if (!Win32Api.IsWindow(hwnd) || Win32Api.IsIconic(hwnd))
+                return;
+
+            SaveValidPlacement(hwnd);
+            RecordWindowInHistory(hwnd);
+
+            bool responsive = Win32Api.IsWindowResponsive(hwnd, 100);
+            if (!responsive)
+            {
+                Win32Api.PostMessage(hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(Win32Api.SC_MINIMIZE), IntPtr.Zero);
+                return;
+            }
+
+            IntPtr res = Win32Api.SendMessageTimeout(
+                hwnd,
+                Win32Api.WM_SYSCOMMAND,
+                new IntPtr(Win32Api.SC_MINIMIZE),
+                IntPtr.Zero,
+                Win32Api.SMTO_ABORTIFHUNG,
+                350,
+                out _);
+
+            if (res == IntPtr.Zero && !Win32Api.IsIconic(hwnd))
+            {
+                Win32Api.PostMessage(hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(Win32Api.SC_MINIMIZE), IntPtr.Zero);
+                return;
+            }
+
+            // Guard: if a borderless/no-title-bar window (e.g. mpv) failed to enter iconic state and collapsed to top-left tiny rect, repair & retry cleanly
+            if (!Win32Api.IsIconic(hwnd)
+                && SavedPlacements.TryGetValue(hwnd, out var saved)
+                && Win32Api.GetWindowRect(hwnd, out var afterRc)
+                && IsCollapsedRestoreRect(afterRc, saved.NormalRect))
+            {
+                _log.Warn("Window", $"最小化过程中检测到窗口异常塌缩 ({afterRc.Width}x{afterRc.Height})，正在修复并重新最小化");
+                RepairWindowPlacement(hwnd, saved, minimizeAfter: true);
+            }
+        }
+    }
+
+    public static void MaximizeOrRestoreSafely(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd)) return;
+        lock (WindowOpLock)
+        {
+            if (!Win32Api.IsWindow(hwnd)) return;
+            SaveValidPlacement(hwnd);
+            int cmd = Win32Api.IsZoomed(hwnd) ? Win32Api.SC_RESTORE : Win32Api.SC_MAXIMIZE;
+            if (!Win32Api.IsWindowResponsive(hwnd, 100)
+                || Win32Api.SendMessageTimeout(hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(cmd), IntPtr.Zero, Win32Api.SMTO_ABORTIFHUNG, 350, out _) == IntPtr.Zero)
+            {
+                Win32Api.PostMessage(hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(cmd), IntPtr.Zero);
+            }
+        }
+    }
+
+    private static void RepairWindowPlacement(IntPtr hwnd, SavedWindowState saved, bool minimizeAfter)
+    {
+        var wp = new Win32Api.WINDOWPLACEMENT { length = Marshal.SizeOf<Win32Api.WINDOWPLACEMENT>() };
+        if (!Win32Api.GetWindowPlacement(hwnd, ref wp)) return;
+
+        wp.rcNormalPosition = saved.NormalRect;
+        wp.showCmd = minimizeAfter
+            ? Win32Api.SW_SHOWMINIMIZED
+            : (saved.WasMaximized ? Win32Api.SW_MAXIMIZE : Win32Api.SW_SHOWNORMAL);
+        Win32Api.SetWindowPlacement(hwnd, ref wp);
+
+        if (!minimizeAfter && !saved.WasMaximized)
+        {
+            Win32Api.SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                saved.NormalRect.Left,
+                saved.NormalRect.Top,
+                saved.NormalRect.Width,
+                saved.NormalRect.Height,
+                Win32Api.SWP_NOZORDER | Win32Api.SWP_NOACTIVATE);
+        }
+    }
+
+    /// <summary>
     /// Activates the previously active window cleanly.
-    /// Synchronously restores minimized windows via ShowWindow(SW_RESTORE) BEFORE activation
-    /// to prevent the mpv Win32 restore/minimize race that collapses mpv to (0,0) 236x64.
+    /// Serialized, guarded against hung windows, and self-heals mpv's Win32 restore placement collapse.
     /// </summary>
     public bool ActivatePreviousWindow()
     {
@@ -139,7 +288,7 @@ public sealed class WindowTrackerService : IDisposable
             if (hPrev == currentFg || !Win32Api.IsWindow(hPrev)) continue;
             if (!IsActivationTarget(hPrev)) continue;
 
-            return ActivateWindowSafely(hPrev);
+            return ActivateWindowSafely(hPrev, CancellationToken.None, _log);
         }
 
         // Fallback: scan Z-order if history is exhausted
@@ -154,54 +303,130 @@ public sealed class WindowTrackerService : IDisposable
             return true;
         }, IntPtr.Zero);
 
-        return fallback != IntPtr.Zero && ActivateWindowSafely(fallback);
+        return fallback != IntPtr.Zero && ActivateWindowSafely(fallback, CancellationToken.None, _log);
     }
 
-    public static bool ActivateWindowSafely(IntPtr hwnd)
+    public static bool ActivateWindowSafely(IntPtr hwnd, CancellationToken ct = default, LogService? log = null)
     {
-        if (hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd)) return false;
+        if (ct.IsCancellationRequested || hwnd == IntPtr.Zero || !Win32Api.IsWindow(hwnd)) return false;
 
-        // A window that does not answer must never be joined to other input queues below: AttachThreadInput would make
-        // keyboard and mouse input of the foreground app wait for the hung one.
-        bool responsive = Win32Api.IsWindowResponsive(hwnd, 100);
+        bool wasIconic = false;
+        SavedWindowState? saved = null;
 
-        // 1. Synchronously restore minimized window first (prevents async restore + re-minimize race in mpv)
-        if (Win32Api.IsIconic(hwnd))
+        lock (WindowOpLock)
         {
-            if (responsive) Win32Api.ShowWindow(hwnd, Win32Api.SW_RESTORE);
-            else Win32Api.ShowWindowAsync(hwnd, Win32Api.SW_RESTORE);
-        }
+            if (ct.IsCancellationRequested || !Win32Api.IsWindow(hwnd)) return false;
 
-        // 2. Direct SetForegroundWindow
-        if (Win32Api.SetForegroundWindow(hwnd))
-            return true;
+            // A window that does not answer must never be joined to other input queues below: AttachThreadInput would make
+            // keyboard and mouse input of the foreground app wait for the hung one.
+            bool responsive = Win32Api.IsWindowResponsive(hwnd, 100);
 
-        // 3. Fallback: AttachThreadInput with current foreground thread (NO minimize/restore flicker!)
-        IntPtr fg = Win32Api.GetForegroundWindow();
-        if (!responsive || (fg != IntPtr.Zero && !Win32Api.IsWindowResponsive(fg, 100)))
-            return false;
+            wasIconic = Win32Api.IsIconic(hwnd);
+            if (wasIconic)
+            {
+                // Pre-restore integrity check: if Windows/mpv corrupted rcNormalPosition while iconic, repair it BEFORE restoring
+                if (SavedPlacements.TryGetValue(hwnd, out saved))
+                {
+                    var wp = new Win32Api.WINDOWPLACEMENT { length = Marshal.SizeOf<Win32Api.WINDOWPLACEMENT>() };
+                    if (Win32Api.GetWindowPlacement(hwnd, ref wp) && IsCollapsedRestoreRect(wp.rcNormalPosition, saved.NormalRect))
+                    {
+                        wp.rcNormalPosition = saved.NormalRect;
+                        wp.showCmd = Win32Api.SW_SHOWMINIMIZED;
+                        Win32Api.SetWindowPlacement(hwnd, ref wp);
+                        log?.Warn("Window", "检测到最小化窗口的还原坐标已损坏，已在还原前修复");
+                    }
+                }
 
-        uint fgThread = fg != IntPtr.Zero ? Win32Api.GetWindowThreadProcessId(fg, out _) : 0;
-        uint curThread = Win32Api.GetCurrentThreadId();
-        uint targetThread = Win32Api.GetWindowThreadProcessId(hwnd, out _);
+                if (responsive)
+                {
+                    // Restore via synchronous WM_SYSCOMMAND(SC_RESTORE) on target UI thread (matches Taskbar click)
+                    Win32Api.SendMessageTimeout(
+                        hwnd,
+                        Win32Api.WM_SYSCOMMAND,
+                        new IntPtr(Win32Api.SC_RESTORE),
+                        IntPtr.Zero,
+                        Win32Api.SMTO_ABORTIFHUNG,
+                        400,
+                        out _);
 
-        bool attachedFg = false;
-        bool attachedTarget = false;
-        try
-        {
-            if (fgThread != 0 && fgThread != curThread)
-                attachedFg = Win32Api.AttachThreadInput(curThread, fgThread, true);
-            if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
-                attachedTarget = Win32Api.AttachThreadInput(curThread, targetThread, true);
+                    if (Win32Api.IsIconic(hwnd))
+                        Win32Api.ShowWindow(hwnd, Win32Api.SW_RESTORE);
+                }
+                else
+                {
+                    Win32Api.ShowWindowAsync(hwnd, Win32Api.SW_RESTORE);
+                }
+            }
+            else
+            {
+                SaveValidPlacement(hwnd);
+            }
 
-            Win32Api.BringWindowToTop(hwnd);
-            Win32Api.SetForegroundWindow(hwnd);
-            return Win32Api.GetForegroundWindow() == hwnd;
-        }
-        finally
-        {
-            if (attachedTarget) Win32Api.AttachThreadInput(curThread, targetThread, false);
-            if (attachedFg) Win32Api.AttachThreadInput(curThread, fgThread, false);
+            if (ct.IsCancellationRequested) return false;
+
+            // 2. Direct SetForegroundWindow
+            bool activated = Win32Api.SetForegroundWindow(hwnd);
+            if (!activated)
+            {
+                // 3. Fallback: AttachThreadInput with current foreground thread (NO minimize/restore flicker!)
+                IntPtr fg = Win32Api.GetForegroundWindow();
+                if (responsive && (fg == IntPtr.Zero || Win32Api.IsWindowResponsive(fg, 100)))
+                {
+                    uint fgThread = fg != IntPtr.Zero ? Win32Api.GetWindowThreadProcessId(fg, out _) : 0;
+                    uint curThread = Win32Api.GetCurrentThreadId();
+                    uint targetThread = Win32Api.GetWindowThreadProcessId(hwnd, out _);
+
+                    bool attachedFg = false;
+                    bool attachedTarget = false;
+                    try
+                    {
+                        if (fgThread != 0 && fgThread != curThread)
+                            attachedFg = Win32Api.AttachThreadInput(curThread, fgThread, true);
+                        if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
+                            attachedTarget = Win32Api.AttachThreadInput(curThread, targetThread, true);
+
+                        Win32Api.BringWindowToTop(hwnd);
+                        Win32Api.SetForegroundWindow(hwnd);
+                        activated = Win32Api.GetForegroundWindow() == hwnd;
+                    }
+                    finally
+                    {
+                        if (attachedTarget) Win32Api.AttachThreadInput(curThread, targetThread, false);
+                        if (attachedFg) Win32Api.AttachThreadInput(curThread, fgThread, false);
+                    }
+                }
+            }
+
+            // Immediate post-restore collapse self-healing
+            if (wasIconic && responsive && saved != null && !Win32Api.IsIconic(hwnd) && !Win32Api.IsZoomed(hwnd)
+                && Win32Api.GetWindowRect(hwnd, out var restoredRc)
+                && IsCollapsedRestoreRect(restoredRc, saved.NormalRect))
+            {
+                log?.Warn("Window", $"还原后检测到窗口异常塌缩 ({restoredRc.Width}x{restoredRc.Height})，已自动恢复原尺寸 ({saved.NormalRect.Width}x{saved.NormalRect.Height})");
+                RepairWindowPlacement(hwnd, saved, minimizeAfter: false);
+            }
+
+            // Deferred 150ms verification for mpv's asynchronous vo_reconfig / w32_common resize
+            if (wasIconic && responsive && saved != null)
+            {
+                var capturedSaved = saved;
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(150);
+                    lock (WindowOpLock)
+                    {
+                        if (!Win32Api.IsWindow(hwnd) || Win32Api.IsIconic(hwnd) || Win32Api.IsZoomed(hwnd))
+                            return;
+                        if (Win32Api.GetWindowRect(hwnd, out var lateRc) && IsCollapsedRestoreRect(lateRc, capturedSaved.NormalRect))
+                        {
+                            log?.Warn("Window", $"延迟检测到窗口异常塌缩 ({lateRc.Width}x{lateRc.Height})，已自动恢复原尺寸 ({capturedSaved.NormalRect.Width}x{capturedSaved.NormalRect.Height})");
+                            RepairWindowPlacement(hwnd, capturedSaved, minimizeAfter: false);
+                        }
+                    }
+                });
+            }
+
+            return activated;
         }
     }
 
@@ -462,7 +687,7 @@ public sealed class WindowTrackerService : IDisposable
 
         // A module snapshot of a large game can take 100 ms+. If it misses the deadline, this one click is treated as
         // "not a game" and the finished result is already cached for the next one.
-        return SlowProbe.TryRun(() =>
+        return GameModuleProbe.TryRun(() =>
         {
             if (ProcessGameModuleCache.Count > 64)
                 ProcessGameModuleCache.Clear();
@@ -530,7 +755,7 @@ public sealed class WindowTrackerService : IDisposable
         // for hundreds of milliseconds, with the cursor frozen all that time. It also cannot be called reliably from the
         // hook callback itself (COM rejects outgoing calls there), so it runs on the probe thread with a deadline.
         IntPtr pointHwnd = win.PointHwnd;
-        return SlowProbe.TryRun(() => HitTestListItem(pt, pointHwnd), HookProbeTimeoutMs, out bool over) && over;
+        return ExplorerHitTestProbe.TryRun(() => HitTestListItem(pt, pointHwnd), HookProbeTimeoutMs, out bool over) && over;
     }
 
     private static bool HitTestListItem(Win32Api.POINT pt, IntPtr pointHwnd)

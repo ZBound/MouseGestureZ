@@ -30,6 +30,8 @@ public sealed class GestureEngine : IDisposable
     private bool _isRightGestureActive;
     private bool _executedInCurrentSession;
     private bool _swallowNextLeftUp;
+    private long _swallowLeftUpTick;
+    private CancellationTokenSource? _rightDownActivateCts;
     private GestureRule? _pendingRockerRule;
     private Win32Api.POINT _pendingRockerPoint;
     private WindowSnapshot? _targetWindow;
@@ -169,16 +171,20 @@ public sealed class GestureEngine : IDisposable
         double dpiScale = SkipLiveEnvironmentChecks ? 1.0 : Win32Api.GetDpiAtPoint(pt) / 96.0;
         _recognizer.Begin(pt.X, pt.Y, Environment.TickCount64, cfg.Engine, dpiScale);
 
+        CancelPendingRightDownActivation();
         if (!SkipLiveEnvironmentChecks && cfg.Engine.ActivateOnRightDown && !cfg.Engine.ActiveAsTarget && win.Hwnd != IntPtr.Zero)
         {
             bool excluded = cfg.Engine.ActivateExcludeClasses.Any(c =>
                 string.Equals(c, win.ClassName, StringComparison.OrdinalIgnoreCase))
                 || win.ClassName is "#32768" or "tooltips_class32" or "_q_titlebar" or "Xaml_WindowedPopupClass" or "PopupHost";
             long exStyle = Win32Api.GetWindowLongPtr(win.Hwnd, Win32Api.GWL_EXSTYLE);
-            if (!excluded && (exStyle & Win32Api.WS_EX_NOACTIVATE) == 0 && Win32Api.GetForegroundWindow() != win.Hwnd)
+            if (!excluded && (exStyle & Win32Api.WS_EX_NOACTIVATE) == 0 && !Win32Api.IsIconic(win.Hwnd) && Win32Api.GetForegroundWindow() != win.Hwnd)
             {
                 IntPtr targetHwnd = win.Hwnd;
-                Task.Run(() => WindowTrackerService.ActivateWindowSafely(targetHwnd));
+                var cts = new CancellationTokenSource();
+                _rightDownActivateCts = cts;
+                var token = cts.Token;
+                Task.Run(() => WindowTrackerService.ActivateWindowSafely(targetHwnd, token, _log));
             }
         }
 
@@ -273,6 +279,7 @@ public sealed class GestureEngine : IDisposable
         if (rule == null) return false;
 
         _swallowNextLeftUp = true;
+        _swallowLeftUpTick = Environment.TickCount64;
         _recogTimer.Stop();
         _trailTimer.Stop();
         _pendingTrailPts.Clear();
@@ -301,6 +308,10 @@ public sealed class GestureEngine : IDisposable
         if (!_swallowNextLeftUp) return false;
         _swallowNextLeftUp = false;
 
+        // Guard against stale swallow flag if an earlier WM_LBUTTONUP was eaten by UAC/focus switch
+        if (_pendingRockerRule == null && Environment.TickCount64 - _swallowLeftUpTick > 3000)
+            return false;
+
         if (_pendingRockerRule != null)
         {
             var rule = _pendingRockerRule;
@@ -323,10 +334,24 @@ public sealed class GestureEngine : IDisposable
 
     private void DispatchActions(IReadOnlyList<ActionStep> actions, WindowSnapshot win)
     {
+        // Cancel any in-flight right-down activation before minimizing/closing/switching so they never race on mpv
+        if (actions.Count > 0 && actions[0].Type is ActionType.MinimizeWindow or ActionType.CloseWindow or ActionType.ActivatePrevWindow)
+            CancelPendingRightDownActivation();
+
         if (ExecuteActionsOverride != null)
             ExecuteActionsOverride(actions, win);
         else
             Task.Run(() => _executor.ExecuteChainAsync(actions, win));
+    }
+
+    private void CancelPendingRightDownActivation()
+    {
+        var prev = Interlocked.Exchange(ref _rightDownActivateCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
     }
 
     private bool HandleRightButtonUp(Win32Api.POINT pt, AppConfig cfg)
@@ -507,6 +532,7 @@ public sealed class GestureEngine : IDisposable
     /// <summary>Resets any in-flight gesture state (e.g., on screen lock, sleep resume, or UAC transition).</summary>
     public void ResetState()
     {
+        CancelPendingRightDownActivation();
         _recogTimer.Stop();
         _trailTimer.Stop();
         _pendingTrailPts.Clear();
@@ -521,6 +547,7 @@ public sealed class GestureEngine : IDisposable
 
     public void Dispose()
     {
+        CancelPendingRightDownActivation();
         _recogTimer.Dispose();
         _trailTimer.Dispose();
     }

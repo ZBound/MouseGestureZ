@@ -206,7 +206,7 @@ public sealed class StartupService
             </Task>
             """;
 
-        string xmlPath = Path.Combine(Path.GetTempPath(), $"mgl_task_{Guid.NewGuid():N}.xml");
+        string xmlPath = Path.Combine(Path.GetTempPath(), $"mgz_task_{Guid.NewGuid():N}.xml");
         try
         {
             File.WriteAllText(xmlPath, xml, System.Text.Encoding.Unicode);

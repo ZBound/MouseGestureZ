@@ -158,6 +158,27 @@ public partial class SettingsPage : System.Windows.Controls.UserControl
         };
         if (dlg.ShowDialog() == true)
         {
+            if (!ConfigService.InspectImportFile(dlg.FileName, out var sensitive))
+            {
+                FluentDialog.ShowAlert(Window.GetWindow(this), "导入失败", "请确认所选 JSON 配置文件格式正确。");
+                return;
+            }
+
+            if (sensitive.Count > 0)
+            {
+                string preview = string.Join("\n", sensitive.Count > 6
+                    ? new[] { string.Join("\n", sensitive.GetRange(0, 6)), $"…… 共 {sensitive.Count} 项" }
+                    : new[] { string.Join("\n", sensitive) });
+                bool confirmed = FluentDialog.ShowConfirm(
+                    Window.GetWindow(this),
+                    "导入安全确认",
+                    $"所选配置包含以下外部命令或程序启动规则，请确认来源可信后再导入：\n\n{preview}",
+                    "确认导入",
+                    "取消",
+                    isDanger: true);
+                if (!confirmed) return;
+            }
+
             if (_configService.ImportFrom(dlg.FileName))
             {
                 _onConfigReloaded();

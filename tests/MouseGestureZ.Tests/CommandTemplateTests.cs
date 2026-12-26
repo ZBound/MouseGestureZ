@@ -93,7 +93,7 @@ public class CommandTemplateTests
     {
         string line = Expand(program, template, "x\" & calc | %COMSPEC% ^> !a!\r\ndel \\");
         string value = line.Substring(template.IndexOf('{'), line.Length - template.Length + "{title}".Length);
-        Assert.Empty(value.Where(c => "\"&|%<>^!\r\n".Contains(c)));
+        Assert.DoesNotContain(value, c => "\"&|%<>^!\r\n".Contains(c));
         Assert.False(value.EndsWith('\\'));
         Assert.Contains("calc", value);
     }

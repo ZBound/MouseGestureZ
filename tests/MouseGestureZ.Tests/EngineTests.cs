@@ -564,4 +564,124 @@ public class EngineTests
         Assert.True(WindowTrackerService.HasGameRuntimeModule(new[] { "ntdll.dll", "oo2core_9_win64.dll" }));
         Assert.False(WindowTrackerService.HasGameRuntimeModule(new[] { "kernel32.dll", "d3d11.dll", "Qt6Gui.dll" }));
     }
+
+    [Fact]
+    public void WindowCollapseGuard_DetectsMpvTopLeftShrinkAndIgnoresNormalSizes()
+    {
+        var savedMpv = new Win32Api.RECT { Left = 412, Top = 115, Right = 412 + 1429, Bottom = 115 + 804 };
+
+        // Exact observed mpv collapse at 175% DPI: (0,0) 236x64
+        var collapsed175 = new Win32Api.RECT { Left = 0, Top = 0, Right = 236, Bottom = 64 };
+        Assert.True(WindowTrackerService.IsCollapsedRestoreRect(collapsed175, savedMpv));
+
+        // 100% DPI iconic minimum collapse: (0,0) 160x39
+        var collapsed100 = new Win32Api.RECT { Left = 0, Top = 0, Right = 160, Bottom = 39 };
+        Assert.True(WindowTrackerService.IsCollapsedRestoreRect(collapsed100, savedMpv));
+
+        // Normal restored mpv window -> NOT collapsed
+        var normalRestored = new Win32Api.RECT { Left = 412, Top = 115, Right = 412 + 1429, Bottom = 115 + 804 };
+        Assert.False(WindowTrackerService.IsCollapsedRestoreRect(normalRestored, savedMpv));
+
+        // Intentionally resized smaller player (e.g. 640x360) -> NOT collapsed
+        var resizedNormal = new Win32Api.RECT { Left = 100, Top = 100, Right = 740, Bottom = 460 };
+        Assert.False(WindowTrackerService.IsCollapsedRestoreRect(resizedNormal, savedMpv));
+
+        // A genuinely tiny widget window (260x100) was already tiny before minimize -> NOT collapsed
+        var tinyWidget = new Win32Api.RECT { Left = 50, Top = 50, Right = 310, Bottom = 150 };
+        Assert.False(WindowTrackerService.IsCollapsedRestoreRect(collapsed175, tinyWidget));
+    }
+
+    [Fact]
+    public void AppConfig_EnsureComplete_ClampsInvalidNumericValues()
+    {
+        var cfg = new AppConfig();
+        cfg.Engine.IntervalMs = 0;
+        cfg.Engine.ThresholdPx = -50;
+        cfg.Engine.LongThresholdX = 99999;
+        cfg.Engine.TimeoutMs = -10;
+        cfg.Engine.EdgeMarginPx = 0;
+        cfg.Engine.CornerSizePx = 999;
+        cfg.Visual.TrailWidth = double.NaN;
+        cfg.Visual.HudFontSize = 2;
+        cfg.Visual.HudCornerRadius = 99;
+        cfg.Visual.OsdDurationMs = 5;
+
+        cfg.EnsureComplete();
+
+        Assert.Equal(5, cfg.Engine.IntervalMs);
+        Assert.Equal(10, cfg.Engine.ThresholdPx);
+        Assert.Equal(3000, cfg.Engine.LongThresholdX);
+        Assert.Equal(0, cfg.Engine.TimeoutMs);
+        Assert.Equal(1, cfg.Engine.EdgeMarginPx);
+        Assert.Equal(100, cfg.Engine.CornerSizePx);
+        Assert.Equal(3.5, cfg.Visual.TrailWidth);
+        Assert.Equal(9.0, cfg.Visual.HudFontSize);
+        Assert.Equal(24.0, cfg.Visual.HudCornerRadius);
+        Assert.Equal(400, cfg.Visual.OsdDurationMs);
+    }
+
+    [Fact]
+    public void SecurityGuards_ProtectedProcess_UntrustedExeTemplate_And_ImportInspection()
+    {
+        Assert.True(ActionExecutor.IsProtectedSystemProcess("dwm.exe"));
+        Assert.True(ActionExecutor.IsProtectedSystemProcess("EXPLORER.EXE"));
+        Assert.True(ActionExecutor.IsProtectedSystemProcess("csrss.exe"));
+        Assert.False(ActionExecutor.IsProtectedSystemProcess("notepad.exe"));
+
+        Assert.True(CommandTemplate.ContainsUntrustedVariable("{title}.exe"));
+        Assert.True(CommandTemplate.ContainsUntrustedVariable("C:\\Tools\\{clipboard}"));
+        Assert.False(CommandTemplate.ContainsUntrustedVariable("powershell.exe"));
+        Assert.False(CommandTemplate.ContainsUntrustedVariable("{processPath}"));
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"mgz_import_sec_{Guid.NewGuid():N}.json");
+        try
+        {
+            var cfg = DefaultConfigFactory.CreateDefault();
+            cfg.Gestures.Add(new GestureRule
+            {
+                Name = "RunPS",
+                Pattern = "DR",
+                Actions = new() { new ActionStep { Type = ActionType.RunCommand, Param1 = "powershell.exe", Param2 = "-Command whoami" } }
+            });
+            var svc = new ConfigService(CreateTestLog(), tmp);
+            svc.Save(cfg, notify: false);
+
+            Assert.True(ConfigService.InspectImportFile(tmp, out var sensitive));
+            Assert.Contains(sensitive, s => s.Contains("RunPS") && s.Contains("powershell.exe"));
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    [Fact]
+    public void DaemonIpc_BoundedRead_DropsOversizedPayloadAndStaysResponsive()
+    {
+        string pipeName = $"MouseGestureZ_BoundedPipe_{Guid.NewGuid():N}";
+        var received = new List<string>();
+        using var gotValid = new ManualResetEventSlim(false);
+
+        using var server = new DaemonIpcServer(cmd =>
+        {
+            lock (received) received.Add(cmd);
+            if (cmd == "RELOAD") gotValid.Set();
+        }, pipeName);
+        server.Start();
+        Thread.Sleep(50);
+
+        // Oversized 4KB payload must be dropped without crashing or hanging the listener
+        string huge = new string('A', 4096);
+        DaemonIpcClient.SendCommand(huge, 1000, pipeName);
+
+        // Next valid command must still be received cleanly
+        bool sent = DaemonIpcClient.SendCommand("RELOAD", 1000, pipeName);
+        Assert.True(sent, "SendCommand(RELOAD) failed");
+        Assert.True(gotValid.Wait(2000), $"Timed out. Received count={received.Count}, items=[{string.Join(",", received.Select(s => $"{s.Length}:{BitConverter.ToString(System.Text.Encoding.UTF8.GetBytes(s))}"))}]");
+        lock (received)
+        {
+            Assert.Single(received);
+            Assert.Equal("RELOAD", received[0]);
+        }
+    }
 }

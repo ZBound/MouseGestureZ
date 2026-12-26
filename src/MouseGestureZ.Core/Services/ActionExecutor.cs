@@ -14,10 +14,12 @@ namespace MouseGestureZ.Services;
 
 public sealed class ActionExecutor
 {
+    private sealed record SuspendedProcessInfo(DateTime StartTimeUtc);
+
     private readonly WindowTrackerService _windowTracker;
     private readonly ConfigService _configService;
     private readonly LogService _log;
-    private readonly ConcurrentDictionary<uint, bool> _suspendedPids = new();
+    private readonly ConcurrentDictionary<uint, SuspendedProcessInfo> _suspendedPids = new();
 
     public event Action<string>? OsdToastRequested;
 
@@ -74,15 +76,12 @@ public sealed class ActionExecutor
 
             case ActionType.MinimizeWindow:
                 if (target.Hwnd != IntPtr.Zero)
-                    Win32Api.PostMessage(target.Hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(Win32Api.SC_MINIMIZE), IntPtr.Zero);
+                    _windowTracker.MinimizeWindowSafely(target.Hwnd);
                 break;
 
             case ActionType.MaximizeOrRestoreWindow:
                 if (target.Hwnd != IntPtr.Zero)
-                {
-                    int cmd = Win32Api.IsZoomed(target.Hwnd) ? Win32Api.SC_RESTORE : Win32Api.SC_MAXIMIZE;
-                    Win32Api.PostMessage(target.Hwnd, Win32Api.WM_SYSCOMMAND, new IntPtr(cmd), IntPtr.Zero);
-                }
+                    WindowTrackerService.MaximizeOrRestoreSafely(target.Hwnd);
                 break;
 
             case ActionType.CloseWindow:
@@ -260,12 +259,31 @@ public sealed class ActionExecutor
         "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe", "LockApp.exe", "Taskmgr.exe"
     };
 
+    public static bool IsProtectedSystemProcess(string processName) =>
+        !string.IsNullOrEmpty(processName) && NeverSuspend.Contains(processName);
+
+    private static DateTime? TryGetProcessStartTimeUtc(uint pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById((int)pid);
+            return p.StartTime.ToUniversalTime();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>Processes we froze stay frozen after we exit, with nothing left that knows how to thaw them.</summary>
     public void ResumeSuspendedProcesses()
     {
-        foreach (var (pid, suspended) in _suspendedPids)
+        foreach (var (pid, info) in _suspendedPids)
         {
-            if (!suspended) continue;
+            // Guard against PID reuse: only resume if the process still matches its original start time
+            DateTime? nowStart = TryGetProcessStartTimeUtc(pid);
+            if (nowStart == null || nowStart.Value != info.StartTimeUtc) continue;
+
             IntPtr hProc = Win32Api.OpenProcess(Win32Api.PROCESS_SUSPEND_RESUME, false, pid);
             if (hProc == IntPtr.Zero) continue;
             try { Win32Api.NtResumeProcess(hProc); }
@@ -277,7 +295,7 @@ public sealed class ActionExecutor
     private void ToggleProcessSuspend(WindowSnapshot target)
     {
         if (target.ProcessId == 0 || target.ProcessId == (uint)Environment.ProcessId) return;
-        if (NeverSuspend.Contains(target.ProcessName))
+        if (IsProtectedSystemProcess(target.ProcessName))
         {
             NotifyToast($"{target.ProcessName} 是系统关键进程，不能暂停");
             return;
@@ -290,11 +308,16 @@ public sealed class ActionExecutor
         }
         try
         {
-            bool currentlySuspended = _suspendedPids.TryGetValue(target.ProcessId, out bool s) && s;
+            DateTime startUtc = TryGetProcessStartTimeUtc(target.ProcessId) ?? DateTime.MinValue;
+            bool currentlySuspended = _suspendedPids.TryGetValue(target.ProcessId, out var info)
+                && info.StartTimeUtc == startUtc;
             int status = currentlySuspended ? Win32Api.NtResumeProcess(hProc) : Win32Api.NtSuspendProcess(hProc);
             if (status == 0)
             {
-                _suspendedPids[target.ProcessId] = !currentlySuspended;
+                if (currentlySuspended)
+                    _suspendedPids.TryRemove(target.ProcessId, out _);
+                else
+                    _suspendedPids[target.ProcessId] = new SuspendedProcessInfo(startUtc);
                 NotifyToast(currentlySuspended ? $"已恢复进程：{target.ProcessName}" : $"已暂停进程：{target.ProcessName}");
             }
             else
@@ -310,18 +333,27 @@ public sealed class ActionExecutor
 
     private void RestartProcess(WindowSnapshot target)
     {
-        if (target.ProcessId == 0 || string.IsNullOrEmpty(target.ProcessPath)) return;
-        if (target.ProcessName.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)) return;
+        if (target.ProcessId == 0 || target.ProcessId == (uint)Environment.ProcessId || string.IsNullOrEmpty(target.ProcessPath)) return;
+        if (IsProtectedSystemProcess(target.ProcessName))
+        {
+            NotifyToast($"{target.ProcessName} 是系统关键进程，不能重启");
+            return;
+        }
         try
         {
+            bool wasElevated = ProcessLauncher.IsProcessElevated(target.ProcessId);
             using var proc = Process.GetProcessById((int)target.ProcessId);
             proc.Kill();
             proc.WaitForExit(3000);
-            Process.Start(new ProcessStartInfo(target.ProcessPath)
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(target.ProcessPath) ?? string.Empty
-            });
+            _suspendedPids.TryRemove(target.ProcessId, out _);
+
+            ProcessLauncher.Start(
+                target.ProcessPath,
+                string.Empty,
+                Path.GetDirectoryName(target.ProcessPath),
+                hidden: false,
+                useShellExecute: true,
+                preserveElevation: wasElevated);
             NotifyToast($"已重启：{target.ProcessName}");
         }
         catch (Exception ex)
@@ -333,6 +365,11 @@ public sealed class ActionExecutor
     private void LaunchOrActivateApp(string pathOrExe, string args, WindowSnapshot target)
     {
         if (string.IsNullOrWhiteSpace(pathOrExe)) return;
+        if (CommandTemplate.ContainsUntrustedVariable(pathOrExe))
+        {
+            _log.Warn("Action", "为防止路径注入，启动程序路径不支持 {title}/{clipboard}/{class} 变量");
+            return;
+        }
         string expandedPath = ExpandTemplate(pathOrExe, target);
         string expandedArgs = CommandTemplate.ExpandArguments(expandedPath, args, target, GetClipboardText);
         string exeName = Path.GetFileNameWithoutExtension(expandedPath);
@@ -362,11 +399,12 @@ public sealed class ActionExecutor
             return;
         }
 
-        Process.Start(new ProcessStartInfo(expandedPath, expandedArgs)
-        {
-            UseShellExecute = true,
-            WorkingDirectory = File.Exists(expandedPath) ? (Path.GetDirectoryName(expandedPath) ?? string.Empty) : string.Empty
-        });
+        ProcessLauncher.Start(
+            expandedPath,
+            expandedArgs,
+            File.Exists(expandedPath) ? Path.GetDirectoryName(expandedPath) : null,
+            hidden: false,
+            useShellExecute: true);
     }
 
     /// <summary>
@@ -391,11 +429,12 @@ public sealed class ActionExecutor
 
         try
         {
-            Process.Start(new ProcessStartInfo(launcher)
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(launcher) ?? string.Empty
-            });
+            ProcessLauncher.Start(
+                launcher,
+                string.Empty,
+                Path.GetDirectoryName(launcher),
+                hidden: false,
+                useShellExecute: true);
         }
         catch (Exception ex)
         {
@@ -491,16 +530,36 @@ public sealed class ActionExecutor
     private void RunExternalCommand(string fileName, string arguments, bool hidden, WindowSnapshot target)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return;
-        string exe = ExpandTemplate(fileName, target);
-        string args = CommandTemplate.ExpandArguments(exe, arguments, target, GetClipboardText);
-
-        var psi = new ProcessStartInfo(exe, args)
+        if (CommandTemplate.ContainsUntrustedVariable(fileName))
         {
-            UseShellExecute = !hidden,
-            CreateNoWindow = hidden,
-            WindowStyle = hidden ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal
+            _log.Warn("Command", "为防止命令路径注入，可执行程序名不支持 {title}/{clipboard}/{class} 变量");
+            NotifyToast("外部命令程序路径不能包含窗口标题或剪贴板变量");
+            return;
+        }
+
+        string exe = ExpandTemplate(fileName, target);
+        string? cachedClip = null;
+        string GetClipOnce() => cachedClip ??= GetClipboardText();
+        string args = CommandTemplate.ExpandArguments(exe, arguments, target, GetClipOnce);
+
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["MGZ_EXE"] = target.ProcessName,
+            ["MGZ_TITLE"] = target.Title,
+            ["MGZ_HWND"] = target.Hwnd.ToInt64().ToString(),
+            ["MGZ_CLASS"] = target.ClassName,
+            ["MGZ_PROCESS_PATH"] = target.ProcessPath
         };
-        Process.Start(psi);
+        if (arguments.Contains("{clipboard}", StringComparison.OrdinalIgnoreCase) || cachedClip != null)
+            env["MGZ_CLIPBOARD"] = GetClipOnce();
+
+        ProcessLauncher.Start(
+            exe,
+            args,
+            File.Exists(exe) ? Path.GetDirectoryName(exe) : null,
+            hidden: hidden,
+            useShellExecute: !hidden,
+            extraEnv: hidden ? env : null);
         // Log the template, not the expanded text: {clipboard} may hold a password, and this file is plain text in %TEMP%
         _log.Info("Command", $"已运行外部命令: {fileName} {arguments}");
     }

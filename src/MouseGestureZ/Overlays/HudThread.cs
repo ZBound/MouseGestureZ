@@ -82,6 +82,7 @@ internal sealed class HudThread : IDisposable
             using var hud = new GdiHudOverlay();
             var wake = new[] { _wake.SafeWaitHandle.DangerousGetHandle() };
             HudState? state = null;
+            int lastCursorX = int.MinValue, lastCursorY = int.MinValue;
             while (!_disposed)
             {
                 bool following = state is { FollowCursor: true } && _visual().HudPosition == HudPositionMode.FollowCursor;
@@ -99,13 +100,14 @@ internal sealed class HudThread : IDisposable
 
                 try
                 {
-                    if (changed || following) Draw(hud, state);
+                    if (changed || following) Draw(hud, state, changed, ref lastCursorX, ref lastCursorY);
                     if (raise && state != null) hud.BringToFront();
                 }
                 catch (Exception ex)
                 {
                     _log.Error("Hud", $"绘制手势提示框失败: {ex}");
                     state = null; // try again with the next gesture, not with the next frame
+                    lastCursorX = lastCursorY = int.MinValue;
                 }
             }
         }
@@ -115,17 +117,22 @@ internal sealed class HudThread : IDisposable
         }
     }
 
-    private void Draw(GdiHudOverlay hud, HudState? state)
+    private void Draw(GdiHudOverlay hud, HudState? state, bool changed, ref int lastCursorX, ref int lastCursorY)
     {
         if (state is not { } s)
         {
             hud.HideHud();
+            lastCursorX = lastCursorY = int.MinValue;
             return;
         }
         var visual = _visual();
         var at = new Win32Api.POINT { X = s.X, Y = s.Y };
         // Where the cursor is now, not where it was when the input thread looked: otherwise the HUD would jump back a bit
         if (s.FollowCursor && Win32Api.GetCursorPos(out var now)) at = now;
+        // Skip redundant per-frame DPI/monitor lookups when the cursor has not moved
+        if (!changed && at.X == lastCursorX && at.Y == lastCursorY) return;
+        lastCursorX = at.X;
+        lastCursorY = at.Y;
         hud.UpdateHud(at.X, at.Y, s.Arrows, s.Label, s.Matched, visual);
     }
 

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -156,15 +158,28 @@ public sealed class ConfigService
         return true;
     }
 
+    private const string ConfigSaveMutexName = "Local\\MouseGestureZ_Config_SaveLock";
+
     public bool Save(AppConfig? config = null, bool notify = true)
     {
         if (config != null) Current = config;
-        string tmpPath = $"{ConfigPath}.{Environment.ProcessId}.tmp";
+        Current.EnsureComplete();
+        string tmpPath = $"{ConfigPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        Mutex? saveLock = null;
+        bool lockHeld = false;
         try
         {
             string json = JsonSerializer.Serialize(Current, JsonOptions);
             // Leaving a text box without editing it also ends up here: do not rewrite the file and reload the daemon for that
             if (json == _lastDiskText && File.Exists(ConfigPath)) return true;
+
+            try
+            {
+                saveLock = new Mutex(false, ConfigSaveMutexName);
+                try { lockHeld = saveLock.WaitOne(1500); }
+                catch (AbandonedMutexException) { lockHeld = true; }
+            }
+            catch { }
 
             string? dir = Path.GetDirectoryName(ConfigPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -182,6 +197,14 @@ public sealed class ConfigService
             try { File.Delete(tmpPath); } catch { }
             _log.Error("Config", $"保存配置失败: {ex.Message}");
             return false;
+        }
+        finally
+        {
+            if (lockHeld && saveLock != null)
+            {
+                try { saveLock.ReleaseMutex(); } catch { }
+            }
+            saveLock?.Dispose();
         }
         if (notify) ConfigChanged?.Invoke(Current);
         return true;
@@ -209,6 +232,43 @@ public sealed class ConfigService
         string json = JsonSerializer.Serialize(Current, JsonOptions);
         File.WriteAllText(targetFile, json);
         _log.Info("Config", $"已导出配置到: {targetFile}");
+    }
+
+    /// <summary>
+    /// Parses an import candidate and lists any rules that execute external commands or launch/restart processes,
+    /// so the UI can ask the user for explicit confirmation before trusting a third-party config file.
+    /// </summary>
+    public static bool InspectImportFile(string sourceFile, out List<string> sensitiveActions)
+    {
+        sensitiveActions = new List<string>();
+        try
+        {
+            string json = File.ReadAllText(sourceFile);
+            var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+            if (cfg == null) return false;
+            cfg.EnsureComplete();
+
+            static void Collect(IEnumerable<(string RuleName, List<ActionStep> Actions)> rules, List<string> output)
+            {
+                foreach (var (name, actions) in rules)
+                {
+                    foreach (var step in actions)
+                    {
+                        if (step.Type is ActionType.RunCommand or ActionType.ProcessRestart or ActionType.LaunchOrActivateApp)
+                            output.Add($"[{name}] {ActionExecutor.DescribeAction(step)}");
+                    }
+                }
+            }
+
+            Collect(cfg.Gestures.Select(g => (g.Name, g.Actions)), sensitiveActions);
+            Collect(cfg.Hotkeys.Select(h => (h.Name, h.Actions)), sensitiveActions);
+            Collect(cfg.EdgeTriggers.Select(e => (e.Name, e.Actions)), sensitiveActions);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public bool ImportFrom(string sourceFile)

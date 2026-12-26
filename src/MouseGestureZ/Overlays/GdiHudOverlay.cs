@@ -41,6 +41,11 @@ internal sealed class GdiHudOverlay : LayeredOverlayBase
             return;
         }
 
+        IntPtr hMon = Win32Api.MonitorFromPoint(new Win32Api.POINT { X = physX, Y = physY }, Win32Api.MONITOR_DEFAULTTONEAREST);
+        var mi = new Win32Api.MONITORINFO { cbSize = Marshal.SizeOf<Win32Api.MONITORINFO>() };
+        Win32Api.GetMonitorInfo(hMon, ref mi);
+        int maxTextWidth = mi.rcWork.Width > 0 ? Math.Clamp((int)(mi.rcWork.Width * 0.55), 240, 1400) : 800;
+
         bool classic = visual.Preset == VisualPreset.ClassicMgl;
         bool hasBorder = !visual.HudBorderColor.StartsWith("#00", StringComparison.OrdinalIgnoreCase);
         var style = new PillStyle(
@@ -55,7 +60,8 @@ internal sealed class GdiHudOverlay : LayeredOverlayBase
             BorderWidth: Math.Max(1f, scale * 0.75f),
             Text: ParseHexColor(matched ? visual.HudForegroundColor : visual.HudUnmatchedColor, 255, Color.White),
             MinWidth: 24,
-            MinHeight: 20);
+            MinHeight: 20,
+            MaxTextWidth: maxTextWidth);
 
         string display = string.IsNullOrWhiteSpace(actionLabel) ? arrows : $"{arrows}  ·  {actionLabel}";
         using var bmp = PillPainter.Render(display, style);

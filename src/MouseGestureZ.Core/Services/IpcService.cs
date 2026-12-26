@@ -86,6 +86,8 @@ public sealed class DaemonIpcServer : IDisposable
             PipeOptions.Asynchronous);
     }
 
+    private const int MaxCommandLength = 256;
+
     private async Task ListenLoopAsync()
     {
         while (!_cts.IsCancellationRequested)
@@ -95,8 +97,7 @@ public sealed class DaemonIpcServer : IDisposable
                 await using var server = CreateServerStream();
 
                 await server.WaitForConnectionAsync(_cts.Token);
-                using var reader = new StreamReader(server, Encoding.UTF8);
-                string? cmd = await reader.ReadLineAsync(_cts.Token);
+                string? cmd = await ReadBoundedLineAsync(server, MaxCommandLength, _cts.Token);
                 if (!string.IsNullOrWhiteSpace(cmd))
                     _onCommand(cmd.Trim());
             }
@@ -106,9 +107,36 @@ public sealed class DaemonIpcServer : IDisposable
             }
             catch
             {
-                await Task.Delay(100);
+                try { await Task.Delay(100, _cts.Token); }
+                catch (OperationCanceledException) { break; }
             }
         }
+    }
+
+    private static async Task<string?> ReadBoundedLineAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        byte[] buf = new byte[maxBytes];
+        int total = 0;
+        bool sawEnd = false;
+        while (total < maxBytes)
+        {
+            int n = await stream.ReadAsync(buf.AsMemory(total, maxBytes - total), ct);
+            if (n == 0)
+            {
+                sawEnd = true;
+                break;
+            }
+            int nl = Array.IndexOf(buf, (byte)'\n', total, n);
+            if (nl >= 0)
+            {
+                total = nl;
+                sawEnd = true;
+                break;
+            }
+            total += n;
+        }
+        if (!sawEnd || total == 0) return null; // Drop oversized or empty payloads
+        return Encoding.UTF8.GetString(buf, 0, total).TrimStart('\uFEFF').TrimEnd('\r');
     }
 
     public void Dispose()
@@ -120,13 +148,15 @@ public sealed class DaemonIpcServer : IDisposable
 
 public static class DaemonIpcClient
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
     public static bool SendCommand(string command, int timeoutMs = 400, string pipeName = DaemonIpcServer.PipeName)
     {
         try
         {
             using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
             client.Connect(timeoutMs);
-            using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+            using var writer = new StreamWriter(client, Utf8NoBom) { AutoFlush = true };
             writer.WriteLine(command);
             return true;
         }

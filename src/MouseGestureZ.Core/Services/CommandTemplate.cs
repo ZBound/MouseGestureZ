@@ -29,6 +29,17 @@ public static class CommandTemplate
     private const string SingleQuotes = "'\u2018\u2019\u201A\u201B"; // PowerShell treats typographic quotes like plain ones
     private const string DoubleQuotes = "\u201C\u201D\u201E";
 
+    /// <summary>Returns true if the template references untrusted external input ({title}, {clipboard}, {class}).</summary>
+    public static bool ContainsUntrustedVariable(string template)
+    {
+        if (string.IsNullOrEmpty(template)) return false;
+        foreach (Match m in Variable.Matches(template))
+        {
+            if (ComesFromOutside(m.Groups[1].Value)) return true;
+        }
+        return false;
+    }
+
     /// <summary>For text that is only shown or opened as a whole. Values are inserted as they are and never expanded again.</summary>
     public static string ExpandText(string template, WindowSnapshot target, Func<string> clipboard) =>
         string.IsNullOrEmpty(template)

@@ -37,6 +37,27 @@ public sealed class AppConfig
         foreach (var g in Gestures) g.Actions = WithoutNulls(g.Actions);
         foreach (var h in Hotkeys) h.Actions = WithoutNulls(h.Actions);
         foreach (var t in EdgeTriggers) t.Actions = WithoutNulls(t.Actions);
+
+        // Clamp numeric bounds so hand-edited or imported config.json can never crash timers or renderers
+        Engine.IntervalMs = Math.Clamp(Engine.IntervalMs, 5, 100);
+        Engine.ThresholdPx = Math.Clamp(Engine.ThresholdPx, 10, 400);
+        Engine.LongThresholdX = Math.Clamp(Engine.LongThresholdX, 100, 3000);
+        Engine.LongThresholdY = Math.Clamp(Engine.LongThresholdY, 100, 3000);
+        Engine.LongThreshold8Dir = Math.Clamp(Engine.LongThreshold8Dir, 100, 3000);
+        Engine.TimeoutThresholdPx = Math.Clamp(Engine.TimeoutThresholdPx, 0, 100);
+        Engine.TimeoutMs = Math.Clamp(Engine.TimeoutMs, 0, 10000);
+        Engine.DiagonalAngleDefault = Math.Clamp(Engine.DiagonalAngleDefault, 5.0, 40.0);
+        Engine.DiagonalAngleAfterCardinal = Math.Clamp(Engine.DiagonalAngleAfterCardinal, 5.0, 40.0);
+        Engine.DiagonalAngleAfterDiagonal = Math.Clamp(Engine.DiagonalAngleAfterDiagonal, 5.0, 40.0);
+        Engine.EdgeMarginPx = Math.Clamp(Engine.EdgeMarginPx, 1, 20);
+        Engine.CornerSizePx = Math.Clamp(Engine.CornerSizePx, 4, 100);
+
+        Visual.TrailWidth = double.IsFinite(Visual.TrailWidth) ? Math.Clamp(Visual.TrailWidth, 1.0, 20.0) : 3.5;
+        Visual.TrailStartMovePx = Math.Clamp(Visual.TrailStartMovePx, 0, 100);
+        Visual.HudCursorMargin = Math.Clamp(Visual.HudCursorMargin, 0, 100);
+        Visual.HudCornerRadius = double.IsFinite(Visual.HudCornerRadius) ? Math.Clamp(Visual.HudCornerRadius, 0.0, 24.0) : 10.0;
+        Visual.HudFontSize = double.IsFinite(Visual.HudFontSize) ? Math.Clamp(Visual.HudFontSize, 9.0, 32.0) : 13.0;
+        Visual.OsdDurationMs = Math.Clamp(Visual.OsdDurationMs, 400, 10000);
     }
 
     private static List<T> WithoutNulls<T>(List<T>? list) where T : class

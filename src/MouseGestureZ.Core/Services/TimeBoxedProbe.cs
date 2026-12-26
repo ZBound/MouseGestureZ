@@ -13,8 +13,9 @@ public sealed class TimeBoxedProbe
     private sealed class Job
     {
         public required Func<bool> Work;
+        public readonly object Sync = new();
+        public bool Completed;
         public bool Result;
-        public readonly ManualResetEventSlim Done = new(false);
     }
 
     private readonly string _threadName;
@@ -44,9 +45,15 @@ public sealed class TimeBoxedProbe
         }
         _wake.Set();
 
-        if (!job.Done.Wait(timeoutMs)) return false;
-        result = job.Result;
-        return true;
+        lock (job.Sync)
+        {
+            if (!job.Completed && !Monitor.Wait(job.Sync, timeoutMs))
+                return false;
+            if (!job.Completed)
+                return false;
+            result = job.Result;
+            return true;
+        }
     }
 
     private void Loop()
@@ -56,10 +63,17 @@ public sealed class TimeBoxedProbe
             _wake.WaitOne();
             var job = Interlocked.Exchange(ref _pending, null);
             if (job == null) continue;
-            try { job.Result = job.Work(); }
-            catch { job.Result = false; }
+            bool answer;
+            try { answer = job.Work(); }
+            catch { answer = false; }
+
+            lock (job.Sync)
+            {
+                job.Result = answer;
+                job.Completed = true;
+                Monitor.Pulse(job.Sync);
+            }
             Volatile.Write(ref _busy, 0);
-            job.Done.Set();
         }
     }
 }
